@@ -4,7 +4,10 @@ import tempfile
 from pathlib import Path
 import time
 import core
-from glance import Glance, Gtk, GdkPixbuf
+from glance import Glance, Gtk, GdkPixbuf, CSS
+
+style = Gtk.CssProvider()
+style.load_from_data(CSS)
 
 
 def buttons(widget):
@@ -28,14 +31,17 @@ with tempfile.TemporaryDirectory() as directory:
     image.fill(0x73ebbfff)
     app.select(image)
     click("Use entire preview")
-    click("Read text")
-    with patch("core.ask", return_value="OK") as ask:
-        click("Send")
-        deadline = time.monotonic() + 5
-        while app.pending and time.monotonic() < deadline:
-            Gtk.main_iteration_do(False)
-        assert not app.pending
-        assert ask.call_args.args[2] == core.PROMPTS["Read text"]
-        assert ask.call_args.args[3].startswith(b"\x89PNG")
-        assert "Done" in [b.get_label() for b in buttons(app.window)]
-    print("GTK review, image encoding and response passed")
+    for name, question in core.PROMPTS.items():
+        app.review(image)
+        with patch("core.ask", return_value="OK") as ask:
+            click(name)
+            click(name)
+            deadline = time.monotonic() + 5
+            while app.pending and time.monotonic() < deadline:
+                Gtk.main_iteration_do(False)
+            assert not app.pending
+            ask.assert_called_once()
+            assert ask.call_args.args[2] == question
+            assert ask.call_args.args[3].startswith(b"\x89PNG")
+            assert "Done" in [b.get_label() for b in buttons(app.window)]
+    print("GTK one-click requests, duplicate protection and responses passed")

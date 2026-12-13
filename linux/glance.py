@@ -3,6 +3,8 @@
 import json
 import os
 import sys
+import subprocess
+import shutil
 import threading
 import uuid
 
@@ -15,14 +17,28 @@ import core
 PORTAL = "org.freedesktop.portal.Desktop"
 REQUEST = "org.freedesktop.portal.Request"
 CSS = b"""
-window, dialog, .background { background: #151a21; color: #ecf2f7; }
+window.glass {
+    background-image: linear-gradient(145deg, rgba(12,76,85,.93), rgba(6,23,37,.91) 53%, rgba(11,36,61,.94));
+    background-color: transparent; color: #e9faff;
+    border: 1px solid rgba(111,241,239,.56); border-radius: 20px;
+}
+window.solid { background-color: #061725; border-radius: 0; }
 label { color: inherit; }
-.title { font-size: 21px; font-weight: bold; color: #73ebbf; }
-button, entry, textview text { background: #283240; color: #f3f6fa; border: none; padding: 7px; }
-button:hover { background: #405164; }
-button.primary { background: #73ebbf; color: #152922; font-weight: bold; }
+.title { font-size: 22px; font-weight: 600; color: #f1ffff; }
+.hint { color: #6cffd9; }
+button, entry, textview text {
+    background: #0c2838; color: #effdff; border: 1px solid rgba(129,222,238,.35);
+    border-radius: 11px; padding: 9px 12px; box-shadow: none; text-shadow: none;
+}
+button { background-image: linear-gradient(145deg, #194150, #0d2b3e); }
+button:hover, button:focus { background: #225c68; border-color: #6cffd9; }
+button.primary { background-image: linear-gradient(115deg, #6cffd9, #53d4eb); color: #061725; font-weight: bold; }
+button.primary:hover { background: #aaffed; }
 button:disabled { opacity: 0.5; }
-entry:focus { box-shadow: inset 0 -2px #73ebbf; }
+button.quick { padding: 12px 5px; }
+button.quick image { color: #6cffd9; margin: 0 0 6px; }
+entry:focus { border-color: #6cffd9; }
+entry placeholder { color: #accbd7; }
 """
 
 
@@ -63,6 +79,13 @@ class Glance:
     def __init__(self):
         self.window = Gtk.Window(title="Glance")
         self.window.set_keep_above(True)
+        self.window.set_decorated(False)
+        screen = self.window.get_screen()
+        self.window.get_style_context().add_class("glass")
+        if screen.is_composited() and screen.get_rgba_visual():
+            self.window.set_visual(screen.get_rgba_visual())
+        else:
+            self.window.get_style_context().add_class("solid")
         self.window.set_position(Gtk.WindowPosition.CENTER)
         self.window.connect("destroy", lambda *_: core.closing.set())
         self.window.connect("destroy", lambda *_: Gtk.main_quit())
@@ -97,7 +120,16 @@ class Glance:
         self.window.resize(width, 1)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
         self.window.add(box)
-        label(box, title, True)
+        header = add(box, row())
+        handle = add(header, Gtk.EventBox(visible_window=False), True)
+        handle.connect("button-press-event", lambda _, e: self.window.begin_move_drag(
+            e.button, int(e.x_root), int(e.y_root), e.time) if e.button == 1 else None)
+        heading = Gtk.Box(spacing=9)
+        handle.add(heading)
+        add(heading, Gtk.Image.new_from_icon_name("view-fullscreen-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
+        label(heading, title, True)
+        close = button(header, "×", self.window.destroy)
+        close.set_tooltip_text("Close (Esc)")
         return box
 
     def settings(self, done):
@@ -173,7 +205,28 @@ class Glance:
         endpoint.connect("changed", lambda *_: key.set_text(""))
         provider.connect("changed", change)
         provider.set_active(list(core.PRESETS).index(self.connection[0]) if self.connection else 0)
-        button(box, "Save and continue", save, True)
+        def rebind():
+            desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+            commands = [("gnome", ["gnome-control-center", "keyboard"]),
+                        ("kde", ["kcmshell6", "kcm_keys"]),
+                        ("kde", ["kcmshell5", "kcm_keys"]),
+                        ("xfce", ["xfce4-keyboard-settings"]),
+                        ("cinnamon", ["cinnamon-settings", "keyboard"]),
+                        ("mate", ["mate-keybinding-properties"])]
+            note.set_text("Set a desktop shortcut for the command glance. For portable use, enter /usr/bin/python3 " +
+                          GLib.shell_quote(os.path.abspath(__file__)))
+            for name, cmd in commands:
+                if name in desktop and shutil.which(cmd[0]):
+                    try:
+                        subprocess.Popen(cmd)
+                        self.window.iconify()
+                        return
+                    except OSError:
+                        pass
+
+        footer = add(box, row())
+        button(footer, "Capture shortcut", rebind)
+        button(footer, "Save and continue", save, True)
         self.window.show_all()
 
     def capture(self):
@@ -297,25 +350,33 @@ class Glance:
         self.image = image
         label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
         add(box, Gtk.Image.new_from_pixbuf(resize(image, 440, 190)))
+        label(box, "Click an action to send").get_style_context().add_class("hint")
         choices = add(box, row())
-        prompt = add(box, Gtk.Entry())
-        for name, text in core.PROMPTS.items():
-            button(choices, name, lambda value=text: prompt.set_text(value))
-        prompt.set_text(core.PROMPTS["Explain"])
-        status = label(box, "Only this selection and your question will be sent.")
+        choices.set_homogeneous(True)
+        compose = add(box, row())
+        prompt = add(compose, Gtk.Entry(placeholder_text="Ask a custom question"), True)
+        icons = ["starred-symbolic", "edit-select-all-symbolic", "preferences-desktop-locale-symbolic",
+                 "applications-engineering-symbolic"]
+        for (name, text), icon in zip(core.PROMPTS.items(), icons):
+            quick = button(choices, name, lambda value=text: send(value))
+            quick.get_style_context().add_class("quick")
+            quick.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR))
+            quick.set_always_show_image(True)
+            quick.set_image_position(Gtk.PositionType.TOP)
+        status = label(box, "Esc to dismiss")
         actions = add(box, row())
         button(actions, "Retake", self.capture)
         button(actions, "Connection", lambda: self.settings(lambda: self.review(image)))
 
-        def send(*_):
-            question = prompt.get_text().strip()
+        def send(value=None):
+            question = value or prompt.get_text().strip()
             if self.pending or not question:
                 return
             if not self.key and self.connection[0] in ("OpenAI", "OpenRouter"):
                 status.set_text("Enter your API key in Connection.")
                 return
             self.pending = True
-            for widget in (actions, choices, prompt):
+            for widget in (actions, choices, compose):
                 widget.set_sensitive(False)
             status.set_text("Waiting for a reply…   Esc to dismiss")
             ok, png = image.save_to_bufferv("png", [], [])
@@ -337,13 +398,13 @@ class Glance:
             self.pending = False
             if failure:
                 status.set_text(failure)
-                for widget in (actions, choices, prompt):
+                for widget in (actions, choices, compose):
                     widget.set_sensitive(True)
                 return
             self.result(answer)
 
-        button(actions, "Send", send, True)
-        prompt.connect("activate", send)
+        button(compose, "Send", send, True)
+        prompt.connect("activate", lambda *_: send())
         self.window.show_all()
         prompt.grab_focus()
         prompt.select_region(0, -1)

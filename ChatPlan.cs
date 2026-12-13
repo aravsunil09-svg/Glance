@@ -104,7 +104,7 @@ internal static class ChatPlan {
                 if(!IsChat(await Run(dir,"login status",null,ct))){
                     if(question==null)await Run(dir,"login",null,ct);
                     if(question!=null || !IsChat(await Run(dir,"login status",null,ct)))
-                        throw new InvalidOperationException("Sign in with ChatGPT in Connection first.");
+                        throw new InvalidOperationException("Sign in with ChatGPT in Settings first.");
                 }
                 if(question==null)return "Connected to ChatGPT. Click Save.";
                 File.WriteAllBytes(Path.Combine(dir,"crop.png"),png);
