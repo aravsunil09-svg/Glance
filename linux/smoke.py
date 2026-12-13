@@ -9,6 +9,7 @@ from glance import Glance, Gtk, GdkPixbuf, CSS
 
 style = Gtk.CssProvider()
 style.load_from_data(CSS)
+style.load_from_data(themes.css(themes.preset("Liquid Glass")))
 
 
 def buttons(widget):
@@ -27,6 +28,18 @@ with tempfile.TemporaryDirectory() as directory:
     core.CONFIG = Path(directory) / "settings"
     app = Glance()
     assert "Sign in with ChatGPT" in [b.get_label() for b in buttons(app.window) if b.get_visible()]
+    def glass(dialog):
+        try:
+            next(b for b in buttons(dialog) if b.get_label() == "Liquid Glass").clicked()
+        finally:
+            dialog.response(Gtk.ResponseType.OK)
+        return False
+
+    app.edit_themes(glass)
+    assert app.theme == themes.preset("Liquid Glass")
+    assert themes.load()["Slots"][0]["Liquid"]
+    print("GTK Liquid Glass preview and persistence passed")
+
     def pick(dialog):
         try:
             for name in ("Slot 3", "Bloom"):

@@ -75,6 +75,19 @@ else:
                 tmp = (core.CONFIG.parent / "codex/workdir").read_text()
                 self.assertFalse(Path(tmp).exists())
 
+    def test_liquid_glass(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "settings"):
+            book = themes.load()
+            for slot in book["Slots"]:
+                slot.pop("Liquid", None)
+            self.assertTrue(themes.check(book))
+            style = themes.preset("Liquid Glass")
+            self.assertFalse(style["Skyline"])
+            self.assertIn(b"radial-gradient", themes.css(style))
+            themes.save(book, 2, style)
+            self.assertEqual(themes.load()["Slots"][2], style)
+            self.assertEqual(themes.load()["Slots"][0], book["Slots"][0])
+
     def test_theme_storage(self):
         with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "settings"):
             book = themes.load()

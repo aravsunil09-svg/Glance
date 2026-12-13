@@ -25,7 +25,7 @@ class NightMenu : ContextMenuStrip {
 
 class GlassButton : Button {
     internal bool Primary;
-    internal Color Swatch=Color.Empty;
+    internal Color Swatch {get;set;}
     internal int Symbol=-1;
     bool over,pressed;
     public GlassButton(){
@@ -49,7 +49,7 @@ class GlassButton : Button {
         var host=Parent as Card;
         if(host!=null)host.PaintFace(g,this,fill);
         else g.Clear(fill);
-        if(fill.ToArgb()==Card.Ink.ToArgb()){
+        if(!ThemeBook.Current.Liquid && fill.ToArgb()==Card.Ink.ToArgb()){
             using(var pen=new Pen(Color.FromArgb(72,Palette.TextOn(fill))))
             using(var path=Card.Round(1,1,Width-3,Height-3,host==null?9:host.Px(9)))g.DrawPath(pen,path);
         }
@@ -146,11 +146,21 @@ class Card : Form {
     public static Color Muted {get{return Palette.Mix(Palette.TextOn(Ink),Ink,.29);}}
     public static Color FocusFill {get{return Palette.Mix(Surface,Palette.TextOn(Surface),.055);}}
     public static Color[] Accents {get{return new[]{Coral,Sky,ThemeBook.Current[4],ThemeBook.Current[5]};}}
+    bool liquid;
+    readonly Font glassTitle,regularTitle;
+    void ShapeWindow(){
+        liquid=ThemeBook.Current.Liquid;
+        using(var shape=Round(0,0,Width,Height,Px(liquid?25:11)))Region=new Region(shape);
+    }
     public void RefreshTheme(){
+        if(liquid!=ThemeBook.Current.Liquid)ShapeWindow();
         if(backdrop!=null){backdrop.Dispose();backdrop=null;}
         BackColor=Ink;Opacity=ThemeBook.Current.Opacity/100.0;
         foreach(Control child in Controls){
             if(child is Label){
+                if(child.Tag as string=="heading")child.Font=liquid?glassTitle:regularTitle;
+                if(child.Tag as string=="accent" && child.Text.IndexOf("Quick actions",StringComparison.OrdinalIgnoreCase)==0)
+                    child.Text=liquid?"Quick actions":"QUICK ACTIONS";
                 child.ForeColor=child.Tag as string=="accent"?Palette.Visible(Sky,Ink):
                     child.Tag as string=="heading"?Palette.TextOn(Ink):Muted;
             }else if(child is Panel || child is TextBox || child is GlassButton){
@@ -186,7 +196,9 @@ class Card : Form {
         ClientSize=new Size(Px(480),Px(height));
         Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
         Font=new Font("Segoe UI",Px(15),FontStyle.Regular,GraphicsUnit.Pixel);
-        using(var shape=Round(0,0,Width,Height,Px(11))) Region=new Region(shape);
+        regularTitle=new Font("Consolas",Px(23),FontStyle.Bold,GraphicsUnit.Pixel);
+        glassTitle=new Font("Segoe UI Semibold",Px(22),GraphicsUnit.Pixel);
+        ShapeWindow();
         Opacity=ThemeBook.Current.Opacity/100.0;
         var heading=LabelAt(title,54,20,true);heading.MouseDown+=DragHeader;
         MouseDown+=DragHeader;
@@ -252,9 +264,58 @@ class Card : Form {
         pts[pts.Length-2]=new Point(480,77);pts[pts.Length-1]=new Point(0,77);
         using(var b=new SolidBrush(color))g.FillPolygon(b,pts);
     }
+    // Light is drawn into the cached panel. No extra desktop capture is needed.
+    static void Wash(Graphics g,RectangleF bounds,Color tint){
+        using(var path=new GraphicsPath()){
+            path.AddEllipse(bounds);
+            using(var b=new PathGradientBrush(path)){
+                b.CenterColor=tint;
+                b.SurroundColors=new[]{Color.FromArgb(0,tint)};
+                b.SetSigmaBellShape(1f);
+                g.FillPath(b,path);
+            }
+        }
+    }
+    void GlassBackground(Graphics g){
+        int w=Width,h=Height;
+        using(var baseTint=new LinearGradientBrush(ClientRectangle,Palette.Mix(Ink,Sky,.09),Ink,60f))
+            g.FillRectangle(baseTint,ClientRectangle);
+        Wash(g,new RectangleF(-w*.55f,-h*.47f,w*1.37f,h*.99f),Color.FromArgb(64,Coral));
+        Wash(g,new RectangleF(w*.40f,h*.28f,w*1.28f,h*1.3f),Color.FromArgb(55,ThemeBook.Current[4]));
+        Wash(g,new RectangleF(-w*.4f,h*.58f,w*.93f,h*.8f),Color.FromArgb(27,ThemeBook.Current[5]));
+    }
+    static void Rim(Graphics g,GraphicsPath path,Rectangle box,float thickness){
+        using(var reflection=new LinearGradientBrush(box,Color.White,Color.White,57f)){
+            reflection.InterpolationColors=new ColorBlend{
+                Colors=new[]{Color.FromArgb(168,Color.White),Color.FromArgb(42,Color.White),
+                    Color.FromArgb(16,Color.White),Color.FromArgb(85,Color.White)},
+                Positions=new[]{0f,.28f,.7f,1f}};
+            using(var pen=new Pen(reflection,thickness))g.DrawPath(pen,path);
+        }
+    }
+    void GlassFace(Graphics g,Control child,Color fill){
+        var btn=child as GlassButton;
+        bool solid=btn==null || btn.Primary || !btn.Swatch.IsEmpty;
+        float radius=Px(btn!=null && btn.Symbol>=0?21:18);
+        int w=child.Width,h=child.Height;
+        using(var face=Round(1,1,w-2,h-2,radius))
+        using(var tint=new SolidBrush(Color.FromArgb(solid?255:143,fill))){
+            g.FillPath(tint,face);
+            if(btn!=null && btn.Swatch.IsEmpty){
+                using(var light=new LinearGradientBrush(child.ClientRectangle,Color.White,Color.Transparent,90f)){
+                    light.InterpolationColors=new ColorBlend{
+                        Colors=new[]{Color.FromArgb(45,Color.White),Color.FromArgb(10,Color.White),
+                            Color.FromArgb(0,Color.White),Color.FromArgb(10,Color.White)},
+                        Positions=new[]{0f,.23f,.76f,1f}};
+                    g.FillPath(light,face);
+                }
+            }
+            Rim(g,face,child.ClientRectangle,Math.Max(1f,scale));
+        }
+    }
     Bitmap backdrop;
     protected override void Dispose(bool disposing){
-        if(disposing)tips.Dispose();
+        if(disposing){tips.Dispose();if(glassTitle!=null)glassTitle.Dispose();if(regularTitle!=null)regularTitle.Dispose();}
         if(disposing && backdrop!=null){backdrop.Dispose();backdrop=null;}
         base.Dispose(disposing);
     }
@@ -268,8 +329,9 @@ class Card : Form {
         var state=g.Save();
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.PixelOffsetMode=PixelOffsetMode.Half;
-        using(var bg=new SolidBrush(fill))
-        using(var face=Round(0,0,child.Width,child.Height,Px(10)))g.FillPath(bg,face);
+        if(liquid)GlassFace(g,child,fill);
+        else using(var bg=new SolidBrush(fill))
+            using(var face=Round(0,0,child.Width,child.Height,Px(10)))g.FillPath(bg,face);
         g.Restore(state);
     }
     internal void PaintBackdrop(Graphics target,int left,int top){
@@ -279,16 +341,20 @@ class Card : Form {
             using(var g=Graphics.FromImage(backdrop)){
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.Clear(Ink);
+                if(liquid)GlassBackground(g);
                 g.ScaleTransform(scale,scale);
                 var sky=g.Save();
                 g.SetClip(new Rectangle(0,0,480,76));
                 if(ThemeBook.Current.Skyline)PaintSky(g);
                 g.Restore(sky);
-                using(var line=new Pen(Palette.Mix(Ink,Sky,.22)))g.DrawLine(line,22,76,458,76);
+                if(!liquid)using(var line=new Pen(Palette.Mix(Ink,Sky,.22)))g.DrawLine(line,22,76,458,76);
                 g.TranslateTransform(34,37);
                 GlassButton.Icon(g,4,Palette.Visible(Coral,Ink));
                 g.ResetTransform();
-                using(var border=Round(.5f,.5f,Width-1.5f,Height-1.5f,Px(11)))
+                if(liquid){
+                    using(var edge=Round(1,1,Width-2,Height-2,Px(24)))Rim(g,edge,ClientRectangle,Math.Max(1,scale));
+                }
+                else using(var border=Round(.5f,.5f,Width-1.5f,Height-1.5f,Px(11)))
                 using(var pen=new Pen(Palette.Mix(Ink,Sky,.35)))g.DrawPath(pen,border);
             }
         }
@@ -303,7 +369,7 @@ class Card : Form {
     public Label LabelAt(string text,int x,int y,bool heading=false,int w=432,int h=26) {
         var l=Add(new Label{Text=text,AutoEllipsis=true,UseMnemonic=false},x,y,heading?222:w,heading?36:h);
         l.Tag=heading?"heading":"label";l.ForeColor=heading?Palette.TextOn(Ink):Muted;
-        if(heading)l.Font=new Font("Consolas",Px(23),FontStyle.Bold,GraphicsUnit.Pixel);
+        if(heading)l.Font=liquid?glassTitle:regularTitle;
         return l;
     }
     public TextBox Field(int y,int width=432,string hint=null) {

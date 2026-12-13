@@ -155,6 +155,8 @@ class Tests {
                 FindButton(editor,"Bloom").PerformClick();
                 FindButton(editor,"+").PerformClick();
                 Check(Card.Ink.R==37 && ThemeBook.Current.Opacity==98,"live theme preview");
+                FindButton(editor,"Liquid Glass").PerformClick();
+                Check(ThemeBook.Current.Liquid && !ThemeBook.Current.Skyline && ThemeBook.Current.Opacity==90,"Liquid Glass preview");
                 if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
                     using(var b=new Bitmap(editor.Width,editor.Height)){
                         editor.DrawToBitmap(b,editor.ClientRectangle);
@@ -180,6 +182,9 @@ class Tests {
             ThemeBook.Apply(1,Palette.Preset(1));
             ThemeBook.Load();
             Check(ThemeBook.Saved.Active==1 && ThemeBook.Saved.Slots[2].Skyline,"theme slots are independent");
+            ThemeBook.Apply(1,Palette.Preset(4));
+            ThemeBook.Load();
+            Check(ThemeBook.Current.Liquid && ThemeBook.Current.Copy().Liquid && !ThemeBook.Saved.Slots[0].Liquid,"glass style persists independently");
             File.WriteAllText(themePath,"{} invalid");
             ThemeBook.Load();
             Check(ThemeBook.Saved.Active==0 && Card.Ink.R==12,"recover from malformed theme data");
@@ -188,6 +193,7 @@ class Tests {
             if(Directory.Exists(themeFolder))Directory.Delete(themeFolder);
             ThemeBook.Load();
         }
+        ThemeBook.Current=Palette.Preset(4);
         using(var app=new Glance(plan))
         using(var crop=new Bitmap(530,185)){
             using(var g=Graphics.FromImage(crop)){
@@ -252,7 +258,9 @@ class Tests {
                 File.Delete(tally);
             }
         }
+        foreach(int preset in new[]{0,4})
         foreach(float scale in new[]{1f,1.25f,1.5f,1.75f,2f}){
+            ThemeBook.Current=Palette.Preset(preset);
             using(var test=new Card("Scale",286,scale)){
                 test.TopMost=false;
                 test.Opacity=0;

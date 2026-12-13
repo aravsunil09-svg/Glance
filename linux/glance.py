@@ -195,7 +195,7 @@ class Glance:
         slots.set_homogeneous(True)
         label(box, "Start from a preset")
         presets = add(box, row())
-        presets.set_homogeneous(True)
+        presets.set_homogeneous(False)
         grid = add(box, Gtk.Grid(column_spacing=10, row_spacing=9, column_homogeneous=True))
         options = add(box, row())
         label(options, "Opacity (%)")
@@ -248,7 +248,7 @@ class Glance:
         for i in range(3):
             button(slots, "Slot " + str(i+1), lambda n=i: select(n))
         for name in themes.PRESETS:
-            button(presets, name, lambda n=name: show(themes.preset(n)))
+            button(presets, name, lambda n=name: show(themes.preset(n))).get_style_context().add_class("preset")
         for i, name in enumerate(themes.LABELS):
             cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             grid.attach(cell, i%3, i//3, 1, 1)
@@ -492,7 +492,7 @@ class Glance:
         self.image = image
         label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
         add(box, Gtk.Image.new_from_pixbuf(resize(image, 440, 190)))
-        label(box, "QUICK ACTIONS  /  Sends immediately").get_style_context().add_class("hint")
+        label(box, "Quick actions  ·  Sends immediately" if self.theme.get("Liquid") else "QUICK ACTIONS  /  Sends immediately").get_style_context().add_class("hint")
         choices = add(box, row())
         choices.set_homogeneous(True)
         compose = add(box, row())

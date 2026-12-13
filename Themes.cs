@@ -9,22 +9,24 @@ public class Palette {
     public string[] Colors;
     public int Opacity=96;
     public bool Skyline=true;
-    public static readonly string[] Names={"Twilight","Aurora","Bloom","Paper"};
+    public bool Liquid;
+    public static readonly string[] Names={"Twilight","Aurora","Bloom","Paper","Liquid Glass"};
     public static readonly string[] Labels={"Background","Buttons","Send / Explain","Read text","Translate","Debug"};
     static readonly string[] sets={
         "#0C122F #19244A #FF9088 #68D1FF #C3AEFF #6FE1CA",
         "#061E25 #123841 #77EAC0 #74DBFF #C2BCFF #FFE08C",
         "#25132F #43234B #FFACCF #D4ADFF #FFBB86 #84E0DB",
-        "#F4F1EB #E4DFD6 #993A43 #1B5C86 #72417C #256354"
+        "#F4F1EB #E4DFD6 #993A43 #1B5C86 #72417C #256354",
+        "#111F2C #334957 #B6F6ED #D6F3FF #C6D6FF #C2F3F0"
     };
     public static Palette Preset(int i){
-        return new Palette{Colors=sets[i].Split(' '),Opacity=i==3?100:96,Skyline=i!=3};
+        return new Palette{Colors=sets[i].Split(' '),Opacity=i==3?100:i==4?90:96,Skyline=i<3,Liquid=i==4};
     }
     public bool Valid(){
         return Colors!=null && Colors.Length==6 && Opacity>=70 && Opacity<=100 &&
             Array.TrueForAll(Colors,v=>v!=null && Regex.IsMatch(v,@"\A#[0-9A-Fa-f]{6}\z"));
     }
-    public Palette Copy(){return new Palette{Colors=(string[])Colors.Clone(),Opacity=Opacity,Skyline=Skyline};}
+    public Palette Copy(){return new Palette{Colors=(string[])Colors.Clone(),Opacity=Opacity,Skyline=Skyline,Liquid=Liquid};}
     public Color this[int index] {get{return ColorTranslator.FromHtml(Colors[index]);}}
     public static Color Mix(Color a,Color b,double t){
         return Color.FromArgb((int)Math.Round(a.R*(1-t)+b.R*t),(int)Math.Round(a.G*(1-t)+b.G*t),(int)Math.Round(a.B*(1-t)+b.B*t));
@@ -86,9 +88,10 @@ class ThemeEditor : Card {
             slots[i].Click+=(s,e)=>LoadSlot(j);
         }
         LabelAt("Start from a preset",24,171);
-        for(int i=0;i<4;i++){
+        for(int i=0;i<Palette.Names.Length;i++){
             int j=i;
-            var preset=ActionButton(Palette.Names[i],24+110*i,198,102,false);
+            var preset=ActionButton(Palette.Names[i],24+81*i,198,i==4?108:75,false);
+            preset.Font=new Font("Segoe UI",Px(14),GraphicsUnit.Pixel);
             preset.Swatch=Palette.Preset(i)[2];
             preset.Click+=(s,e)=>{draft=Palette.Preset(j);Preview();};
         }

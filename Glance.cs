@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.7.0.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -221,9 +221,9 @@ class Glance : Form {
             var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,121,432,130);
             preview.BackColor=Color.FromArgb(7,12,33);
             using(var path=Card.Round(0,0,preview.Width,preview.Height,c.Px(6)))preview.Region=new Region(path);
-            var caption=c.LabelAt("QUICK ACTIONS",24,267,false,215);
+            var caption=c.LabelAt(ThemeBook.Current.Liquid?"Quick actions":"QUICK ACTIONS",24,267,false,215);
             caption.Tag="accent";caption.ForeColor=Palette.Visible(Card.Sky,Card.Ink);
-            caption.Font=new Font("Consolas",c.Px(14),FontStyle.Bold,GraphicsUnit.Pixel);
+            caption.Font=new Font(ThemeBook.Current.Liquid?"Segoe UI Semibold":"Consolas",c.Px(14),FontStyle.Bold,GraphicsUnit.Pixel);
             var hint=c.LabelAt("Sends immediately",241,265,false,215);
             hint.TextAlign=ContentAlignment.TopRight;
             var size=c.LabelAt(image.Width+" × "+image.Height+" px",294,91,false,162);
