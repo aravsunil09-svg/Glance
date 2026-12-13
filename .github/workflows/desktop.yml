@@ -10,6 +10,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check tracked history for sensitive files and credentials
+        run: |
+          python3 - <<'PY'
+          import re, subprocess
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+          pattern = re.compile(rb"sk-[A-Za-z0-9_-]{28,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[\w]{30,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z]:\\Users\\[^\\]+\\|/ho[m]e/[^/]+/")
+          objects = git("rev-list", "--objects", "--all").splitlines()
+          hits = int(bool(pattern.search(git("log","--all","--format=%B"))))
+          for entry in objects:
+              sha, _, path = entry.partition(b" ")
+              if not path or git("cat-file","-t",sha).strip()!=b"blob":
+                  continue
+              data = git("cat-file","blob",sha)
+              hits += int(bool(pattern.search(data) or b"\0" in data or
+                  re.search(rb"(?i)(\.env|connection\.dat|auth\.json|\.pem|\.key|\.png|\.log)$",path)))
+          print(len(objects), "objects checked,", hits, "potential sensitive items")
+          if hits:
+              raise SystemExit(1)
+          PY
       - run: |
           /usr/bin/python3 -m unittest discover -s linux -v
           /usr/bin/python3 linux/package.py

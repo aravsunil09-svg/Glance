@@ -125,10 +125,17 @@ class Glance:
             self.key = "" if values[0] == core.PLAN else core.secret(values[1])
         except (OSError, ValueError, TypeError, AttributeError):
             pass
-        if self.connection and "--settings" not in sys.argv:
+        if not self.connection:
+            box = self.page("Welcome to Glance")
+            label(box, "1    Connect your ChatGPT plan, a hosted API or a local model.")
+            label(box, "2    Run glance or bind it to a desktop shortcut. Drag to select a region.")
+            label(box, "3    Review the crop. Click an action to send it, then ask follow-ups.")
+            button(box, "Set up Glance", lambda: self.settings(self.capture), True)
+            self.window.show_all()
+        elif "--settings" not in sys.argv:
             self.capture()
         else:
-            self.settings(self.capture)
+            self.settings(self.window.destroy)
 
     def keyboard(self, _, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -273,6 +280,42 @@ class Glance:
             dialog.destroy()
             self.apply_theme(self.themes["Slots"][self.themes["Active"]])
 
+    def edit_actions(self):
+        dialog = Gtk.Dialog(title="Quick actions", transient_for=self.window, modal=True)
+        dialog.get_style_context().add_class("glass")
+        box = dialog.get_content_area()
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        box.set_spacing(10)
+        label(box, "Quick actions", True)
+        note = label(box, "Button label and prompt")
+        entries = []
+        for name, text in core.actions():
+            line = add(box, row())
+            title = add(line, Gtk.Entry(max_length=10, width_chars=10, text=name))
+            question = add(line, Gtk.Entry(width_chars=36, text=text), True)
+            entries.append((title, question))
+
+        def reset():
+            for (title, question), (name, text) in zip(entries, core.PROMPTS.items()):
+                title.set_text(name)
+                question.set_text(text)
+
+        def save():
+            try:
+                core.actions([[a.get_text().strip(), b.get_text().strip()] for a, b in entries])
+                dialog.response(Gtk.ResponseType.OK)
+            except (ValueError, OSError) as exc:
+                note.set_text(str(exc))
+
+        footer = add(box, row())
+        button(footer, "Reset all", reset)
+        button(footer, "Cancel", lambda: dialog.response(Gtk.ResponseType.CANCEL))
+        button(footer, "Save actions", save, True)
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
+
     def settings(self, done):
         box = self.page("Connection")
         provider = add(box, Gtk.ComboBoxText())
@@ -336,6 +379,8 @@ class Glance:
                     raise ValueError("Enter an API key for this provider.")
                 if remember.get_active() and token:
                     core.secret(values[1], token)
+                if startup.get_active() != core.startup():
+                    core.startup(startup.get_active())
                 core.save(*values)
             except (ValueError, OSError) as exc:
                 note.set_text(str(exc))
@@ -365,10 +410,13 @@ class Glance:
                     except OSError:
                         pass
 
+        options = add(box, row())
+        startup = add(options, Gtk.CheckButton(label="Launch at sign-in", active=core.startup()))
+        button(options, "Quick actions", self.edit_actions)
         footer = add(box, row())
         button(footer, "Capture shortcut", rebind)
         button(footer, "Themes", self.edit_themes)
-        button(footer, "Save and continue", save, True)
+        button(footer, "Save" if done == self.window.destroy else "Save and continue", save, True)
         self.window.show_all()
 
     def capture(self):
@@ -491,15 +539,29 @@ class Glance:
         box = self.page()
         self.image = image
         label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
-        add(box, Gtk.Image.new_from_pixbuf(resize(image, 440, 190)))
-        label(box, "Quick actions  ·  Sends immediately" if self.theme.get("Liquid") else "QUICK ACTIONS  /  Sends immediately").get_style_context().add_class("hint")
+        history = []
+        preview = add(box, Gtk.Image.new_from_pixbuf(resize(image, 440, 190)))
+        hint = label(box, "Quick actions  ·  Sends immediately" if self.theme.get("Liquid") else "QUICK ACTIONS  /  Sends immediately")
+        hint.get_style_context().add_class("hint")
         choices = add(box, row())
         choices.set_homogeneous(True)
+        scroll = add(box, Gtk.ScrolledWindow(), True)
+        scroll.set_size_request(440, 280)
+        view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                            left_margin=12, right_margin=12, top_margin=12)
+        scroll.add(view)
+        buf = view.get_buffer()
+
+        def append(chunk):
+            if not core.closing.is_set():
+                buf.insert(buf.get_end_iter(), chunk)
+                view.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
+
         compose = add(box, row())
         prompt = add(compose, Gtk.Entry(placeholder_text="Ask a custom question"), True)
         icons = ["starred-symbolic", "edit-select-all-symbolic", "preferences-desktop-locale-symbolic",
                  "applications-engineering-symbolic"]
-        for (name, text), icon in zip(core.PROMPTS.items(), icons):
+        for (name, text), icon in zip(core.actions(), icons):
             quick = button(choices, name, lambda value=text: send(value))
             quick.get_style_context().add_class("quick")
             quick.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR))
@@ -508,7 +570,16 @@ class Glance:
         status = label(box, "Esc to dismiss")
         actions = add(box, row())
         button(actions, "Retake", self.capture)
-        button(actions, "Connection", lambda: self.settings(lambda: self.review(image)))
+        connection = button(actions, "Connection", lambda: self.settings(lambda: self.review(image)))
+
+        def copy():
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clipboard.set_text(history[-1][1], -1)
+            clipboard.store()
+            copy_button.set_label("Copied")
+
+        copy_button = button(actions, "Copy", copy)
+        done = button(actions, "Done", self.window.destroy, True)
 
         def send(value=None):
             question = value or prompt.get_text().strip()
@@ -523,12 +594,51 @@ class Glance:
             status.set_text("Waiting for a reply…   Esc to dismiss")
             ok, png = image.save_to_bufferv("png", [], [])
             if not ok:
-                finish(None, "Cannot encode this image.")
+                self.pending = False
+                for widget in (actions, choices, compose):
+                    widget.set_sensitive(True)
+                status.set_text("Cannot encode this image.")
                 return
+            for widget in (preview, hint, choices, connection):
+                widget.hide()
+            scroll.show()
+            before = buf.get_char_count()
+            append(("\n\n" if history else "") + question + "\n\n")
+            streamed = []
+
+            def delta(chunk):
+                streamed.append(chunk)
+                GLib.idle_add(append, chunk)
+
+            def finish(answer, failure):
+                if core.closing.is_set():
+                    return
+                self.pending = False
+                for widget in (actions, choices, compose):
+                    widget.set_sensitive(True)
+                if failure:
+                    buf.delete(buf.get_iter_at_offset(before), buf.get_end_iter())
+                    if not history:
+                        scroll.hide()
+                        for widget in (preview, hint, choices, connection):
+                            widget.show()
+                    status.set_text(failure)
+                    return
+                if not streamed:
+                    append(answer)
+                history.append((question, answer))
+                del history[:-6]
+                prompt.set_text("")
+                prompt.set_placeholder_text("Ask a follow-up")
+                prompt.grab_focus()
+                status.set_text("Esc to dismiss")
+                copy_button.set_label("Copy")
+                copy_button.show()
+                done.show()
 
             def worker():
                 try:
-                    answer = core.ask(self.connection, self.key, question, png)
+                    answer = core.ask(self.connection, self.key, question, png, tuple(history), delta)
                     GLib.idle_add(finish, answer, None)
                 except ValueError as exc:
                     GLib.idle_add(finish, None, str(exc))
@@ -536,44 +646,36 @@ class Glance:
                     GLib.idle_add(finish, None, "Request failed. Check your connection.")
             threading.Thread(target=worker, daemon=self.connection[0] != core.PLAN).start()
 
-        def finish(answer, failure):
-            self.pending = False
-            if failure:
-                status.set_text(failure)
-                for widget in (actions, choices, compose):
-                    widget.set_sensitive(True)
-                return
-            self.result(answer)
-
         button(compose, "Send", send, True)
         prompt.connect("activate", lambda *_: send())
         self.window.show_all()
+        for widget in (scroll, copy_button, done):
+            widget.hide()
         prompt.grab_focus()
-        prompt.select_region(0, -1)
 
-    def result(self, answer):
-        box = self.page("Answer")
-        scroll = add(box, Gtk.ScrolledWindow(), True)
-        scroll.set_size_request(440, 320)
-        view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                            left_margin=12, right_margin=12, top_margin=12)
-        view.get_buffer().set_text(answer)
-        scroll.add(view)
-        actions = add(box, row())
 
-        def copy():
-            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-            clipboard.set_text(answer, -1)
-            clipboard.store()
-            copy_button.set_label("Copied")
+def tray():
+    icon = Gtk.StatusIcon.new_from_file(os.path.join(os.path.dirname(__file__), "glance.svg"))
+    icon.set_tooltip_text("Glance")
+    menu = Gtk.Menu()
 
-        button(actions, "Retake", self.capture)
-        copy_button = button(actions, "Copy", copy)
-        button(actions, "Done", self.window.destroy, True)
-        self.window.show_all()
+    def launch(*args):
+        subprocess.Popen([sys.executable, "-E", "-s", os.path.abspath(__file__), *args])
+
+    for title, callback in (("Capture", launch), ("Settings", lambda: launch("--settings")),
+                            ("Quit Glance", Gtk.main_quit)):
+        item = Gtk.MenuItem(label=title)
+        item.connect("activate", lambda _, fn=callback: fn())
+        menu.append(item)
+    menu.show_all()
+    icon.connect("activate", lambda *_: launch("--settings"))
+    icon.connect("popup-menu", lambda _, key, timestamp:
+                 menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, key, timestamp))
+    icon.set_visible(True)
+    return icon
 
 
 if __name__ == "__main__":
     GLib.set_prgname("glance")
-    app = Glance()
+    app = tray() if "--startup" in sys.argv else Glance()
     Gtk.main()

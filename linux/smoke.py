@@ -27,6 +27,7 @@ def click(name):
 with tempfile.TemporaryDirectory() as directory:
     core.CONFIG = Path(directory) / "settings"
     app = Glance()
+    click('Set up Glance')
     assert "Sign in with ChatGPT" in [b.get_label() for b in buttons(app.window) if b.get_visible()]
     def glass(dialog):
         try:
@@ -78,5 +79,13 @@ with tempfile.TemporaryDirectory() as directory:
             ask.assert_called_once()
             assert ask.call_args.args[2] == question
             assert ask.call_args.args[3].startswith(b"\x89PNG")
+            ask.reset_mock()
+            prompt = next(w for box in app.window.get_child().get_children() if isinstance(box, Gtk.Box)
+                          for w in box.get_children() if isinstance(w, Gtk.Entry))
+            prompt.set_text("Follow up")
+            click("Send")
+            while app.pending and time.monotonic() < deadline:
+                Gtk.main_iteration_do(False)
+            assert ask.call_args.args[4] == ((question, "OK"),)
             assert "Done" in [b.get_label() for b in buttons(app.window)]
     print("GTK one-click requests, duplicate protection and responses passed")

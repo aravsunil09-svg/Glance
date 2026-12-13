@@ -47,13 +47,22 @@ class Tests {
                 Console.Error.WriteLine("Logged in using ChatGPT");
                 return;
             }
-            if(args[0]!="exec" || Environment.GetEnvironmentVariable("OPENAI_API_KEY")!=null ||
-               !File.Exists("crop.png") || !Console.In.ReadToEnd().Contains("Question: ") ||
-               !Array.Exists(args,x=>x=="forced_login_method=chatgpt") ||
-               !Array.Exists(args,x=>x=="read-only")){Environment.ExitCode=1;return;}
+            if(args[0]!="app-server" || Environment.GetEnvironmentVariable("OPENAI_API_KEY")!=null ||
+               !Array.Exists(args,x=>x=="forced_login_method=chatgpt")){Environment.ExitCode=1;return;}
+            if(!Console.ReadLine().Contains("initialize"))return;
+            Console.WriteLine("{\"id\":1,\"result\":{}}");
+            Console.ReadLine();
+            string start=Console.ReadLine();
+            if(!start.Contains("ephemeral") || !start.Contains("read-only"))return;
+            Console.WriteLine("{\"id\":2,\"result\":{\"thread\":{\"id\":\"demo\"}}}");
+            string turn=Console.ReadLine();
+            if(!turn.Contains("Question: ") || !turn.Contains("data:image/png;base64,"))return;
+            if(turn.Contains("Question: More") || (turn.Contains("Current question: More") && !turn.Contains("mock plan reply")))return;
             string tally=Environment.GetEnvironmentVariable("GLANCE_TEST_COUNT");
             if(!String.IsNullOrEmpty(tally))File.AppendAllText(tally,"x");
-            File.WriteAllText("answer.txt","mock plan reply");
+            foreach(string chunk in new[]{"mock ","plan reply"})
+                Console.WriteLine("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\""+chunk+"\"}}");
+            Console.WriteLine("{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"completed\"}}}");
             return;
         }
         var oldPath=Environment.GetEnvironmentVariable("PATH");
@@ -78,7 +87,8 @@ class Tests {
         ChatPlan.Home=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString());
         Environment.SetEnvironmentVariable("OPENAI_API_KEY","fake");
         try{
-            Check(plan.Ask("test question",new byte[]{1,2},CancellationToken.None).GetAwaiter().GetResult()=="mock plan reply","mock Codex image request");
+            int chunks=0;
+            Check(plan.Ask("test question",new byte[]{1,2},CancellationToken.None,null,chunk=>chunks++).GetAwaiter().GetResult()=="mock plan reply" && chunks==2,"mock Codex image request");
         }finally{Directory.Delete(ChatPlan.Home);}
 
         Check(Selector.Selection(new Point(45,30),new Point(-4,3),new Rectangle(0,0,100,100))==new Rectangle(0,3,45,27),"reverse drag and clamp");
@@ -231,6 +241,7 @@ class Tests {
                         card.Opacity=0;
                         card.TopMost=false;
                         card.Location=new Point(-20000,-20000);
+                        bool followed=false;
                         var start=DateTime.UtcNow;
                         card.Shown+=(s,e)=>{
                             var btn=FindButton(card,name);
@@ -249,11 +260,18 @@ class Tests {
                         };
                         timer.Tick+=(s,e)=>{
                             done=FindButton(card,"Copy answer").Visible;
+                            if(done && !followed && name=="Explain"){
+                                followed=true;
+                                foreach(Control item in card.Controls)if(item is Panel)
+                                    foreach(Control child in item.Controls)if(child is TextBox)child.Text="More";
+                                FindButton(card,"Send").PerformClick();
+                                return;
+                            }
                             if(done || (DateTime.UtcNow-start).TotalSeconds>8){timer.Stop();card.Close();}
                         };
                     });
                 }
-                Check(done && File.ReadAllText(tally)=="x","one overlay request "+name);
+                Check(done && File.ReadAllText(tally)==(name=="Explain"?"xx":"x"),"overlay requests "+name);
                 Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",null);
                 File.Delete(tally);
             }

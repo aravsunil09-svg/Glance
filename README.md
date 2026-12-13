@@ -4,6 +4,15 @@ Select part of your screen, review the crop, and ask a vision model about it. **
 
 The default Twilight overlay is slightly translucent on Windows and on Linux with a compositor. Drag the title to move it. Press Esc to close it.
 
+## Glance 1.0
+
+[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.0.0). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, shortcuts and themes carry over.
+
+- **Customize the four buttons.** Open Settings → Quick actions, select a slot on Windows, enter a short label and prompt, and save the actions. For example, try “Checklist” with “Turn the visible instructions into a checklist.” Reset all restores the defaults when saved. Labels and prompts live in actions.json alongside your settings in plain text. Keep secrets out of prompts.
+- **Read replies as they arrive.** Codex and streaming chat-completions endpoints display incremental text. Providers that respond with ordinary JSON display the full answer at once.
+- **Ask a follow-up.** Type below the reply and press Enter. Each turn resends the selected crop and up to six previous question/answer pairs to the same connection. Copy takes the latest answer. Retake or close to clear the conversation.
+- **Launch at sign-in.** Turn this on in Settings and save. The default is off. Windows registers the current executable for your user. Linux creates an XDG autostart entry for the tray icon, which needs a desktop with legacy tray support. The desktop shortcut works independently. Neither platform captures at sign-in. Disable the option before moving or removing the app.
+
 ## Custom themes
 
 Open **Settings → Themes** on Windows, or right-click the tray icon and choose **Themes**. On Linux open **glance --settings** and choose **Themes**.
@@ -32,7 +41,7 @@ The official CLI handles browser sign-in and credential storage. Glance sets COD
     & { $old = $env:CODEX_HOME; try { $env:CODEX_HOME = "$env:LOCALAPPDATA\Glance\codex"; codex logout } finally { $env:CODEX_HOME = $old } }
     CODEX_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/glance/codex" codex logout
 
-The plan option writes the selected PNG and reply to a temporary directory during the request and removes them on normal completion or cancellation. Abrupt process termination may leave temporary files. The CLI runs read-only with shell, apps and web search disabled. Glance checks the CLI login type before passing it the image and never reads the CLI credential file.
+Glance passes image data over a local pipe to the [Codex app server](https://developers.openai.com/codex/app-server/) using an ephemeral thread. Use a current CLI with app-server support. The CLI runs read-only with shell, apps and web search disabled. Glance checks the CLI login type before passing it the image and never reads the CLI credential file.
 
 ## Windows
 
@@ -40,17 +49,17 @@ The plan option writes the selected PNG and reply to a temporary directory durin
 2. Choose a provider, check the model ID, and enter an API key for hosted services. Save to dismiss the connection window. Closing without saving leaves Glance in the tray.
 3. Press **Ctrl + Shift + Space** or your custom shortcut to capture. You can also right-click the tray icon and choose **Capture**. Drag in any direction. Escape or right-click cancels selection.
 4. Review the crop and destination. Click any quick action to send immediately, or type a custom question and use **Send** or Enter. Use Retake for another crop. Copy puts the answer on the clipboard. Close or Escape returns to the tray.
-5. Left-click the tray icon to open **Settings**. Right-click the tray icon for **Capture shortcut**, **Settings** or Quit. In Capture shortcut, click the current binding, press a new combination and click Save. Use Ctrl, Shift or Alt with a letter, number or Space, or F1–F11. Reset default restores Ctrl + Shift + Space when saved. A conflict leaves your existing binding active. Glance does not install itself at startup.
+5. Left-click the tray icon to open **Settings**. Right-click the tray icon for **Capture shortcut**, **Settings** or Quit. In Capture shortcut, click the current binding, press a new combination and click Save. Use Ctrl, Shift or Alt with a letter, number or Space, or F1–F11. Reset default restores Ctrl + Shift + Space when saved. A conflict leaves your existing binding active. Launch at sign-in is optional.
 
 ## Linux
 
-Glance uses GTK 3 and Python 3.9+. It runs on demand and exits when dismissed. No background service or startup entry is required.
+Glance uses GTK 3 and Python 3.9+. The capture window runs on demand and exits when dismissed. No background service or startup entry is required.
 
 ### Debian and Ubuntu
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_0.7.0_all.deb
+    sudo apt install ./glance-overlay_1.0.0_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 
@@ -75,7 +84,7 @@ Use an image-capable model available to your account. Preset IDs are editable. H
 
 ## Privacy
 
-Windows freezes the virtual desktop in memory on demand. Linux capture is described above. Only the crop and question go to the configured endpoint when you send. Glance saves no capture history. Each request is independent. Dismissing a pending request cannot recall data already transmitted. Check the provider's retention policy before sharing sensitive material.
+Windows freezes the virtual desktop in memory on demand. Linux capture is described above. Glance sends the selected crop, your question and recent context from this crop to the configured provider. Glance saves no capture history. Dismissing a pending request cannot recall data already transmitted. Check the provider's retention policy before sharing sensitive material.
 
 Windows API connection settings are encrypted for the current Windows user with DPAPI in %LOCALAPPDATA%\Glance\connection.dat. Quit Glance and remove this file to forget the connection.
 

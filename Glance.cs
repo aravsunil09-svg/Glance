@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -87,7 +87,7 @@ class Glance : Form {
         bool registered=hotkey.Bind(Handle,CaptureKey.Load(),false)==null;UpdateShortcut();
         try {provider=Provider.Load();} catch {MessageBox.Show("Could not read the saved connection. Please reconnect.");}
         if(!registered) MessageBox.Show("Shortcut in use. Click the tray icon to change the shortcut.");
-        if(provider==null) BeginInvoke((Action)Configure);
+        if(provider==null) BeginInvoke((Action)Welcome);
     }
     protected override void WndProc(ref System.Windows.Forms.Message m) {
         if(m.Msg==0x312) { if(!busy && m.WParam.ToInt32()==hotkey.Id)BeginInvoke((Action)Snip); return; }
@@ -112,6 +112,73 @@ class Glance : Form {
             if(owner!=null)owner.RefreshTheme();
         }
     }
+    void Welcome(){
+        busy=true;
+        using(var c=new Card("Welcome to Glance",364)){
+            active=c;
+            c.LabelAt("1    Choose your connection",24,92);
+            c.LabelAt("Use your ChatGPT plan, a hosted API or a local model.",24,120,false,430,48);
+            c.LabelAt("2    Capture with "+(hotkey.Id==0?"the tray menu":CaptureKey.Display(hotkey.Current)),24,171);
+            c.LabelAt("Drag to select. Review the crop before sharing.",24,199);
+            c.LabelAt("3    Click an action to send, then ask follow-ups.",24,245);
+            c.ActionButton("Set up Glance",24,300,432,true).Click+=(s,e)=>c.DialogResult=DialogResult.OK;
+            try{if(c.ShowDialog()==DialogResult.OK){active=null;EditConnection();}}
+            finally{active=null;busy=false;}
+        }
+    }
+    static string ActionsPath {get{return Path.Combine(Path.GetDirectoryName(Provider.FileName),"actions.json");}}
+    internal static string[][] LoadActions(bool reset=false){
+        if(!reset && File.Exists(ActionsPath)){
+            try{
+                var items=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<string[][]>(File.ReadAllText(ActionsPath));
+                if(items!=null && items.Length==4 && Array.TrueForAll(items,x=>x!=null && x.Length==2 && !String.IsNullOrWhiteSpace(x[0]) && !String.IsNullOrWhiteSpace(x[1])))return items;
+            }catch(Exception){}
+        }
+            string[] labels={"Explain","Read text","Translate","Debug"};
+            string[] questions={"Explain what’s in this screenshot.",
+                "Transcribe the visible text exactly, preserving line breaks.",
+                "Translate the visible text into English, preserving the layout.",
+                "Explain the visible error and suggest a fix."};
+        var result=new string[4][];
+        for(int i=0;i<4;i++)result[i]=new[]{labels[i],questions[i]};
+        return result;
+    }
+    void EditActions(Card owner){
+        var draft=LoadActions();
+        using(var c=new Card("Quick actions",394)){
+            var name=c.Field(182,432,"Button label");
+            name.MaxLength=10;
+            var question=c.Field(253,432,"What should Glance ask?");
+            c.LabelAt("Button label",24,156);
+            var note=c.LabelAt("Prompt",24,226);
+            int current=0;
+            var tabs=new GlassButton[4];
+            Action<int> show=i=>{
+                current=i;
+                name.Text=draft[i][0];question.Text=draft[i][1];
+                for(int j=0;j<4;j++){tabs[j].Primary=i==j;tabs[j].Invalidate();}
+            };
+            for(int i=0;i<4;i++){
+                int index=i;
+                tabs[i]=c.ActionButton("Slot "+(i+1),24+i*110,96,102,false);
+                tabs[i].Click+=(s,e)=>show(index);
+            }
+            name.TextChanged+=(s,e)=>draft[current][0]=name.Text.Trim();
+            question.TextChanged+=(s,e)=>draft[current][1]=question.Text.Trim();
+            show(0);
+            c.ActionButton("Reset all",24,331,130,false).Click+=(s,e)=>{draft=LoadActions(true);show(0);};
+            c.ActionButton("Save actions",290,331,166,true).Click+=(s,e)=>{
+                for(int i=0;i<4;i++)if(draft[i][0]=="" || draft[i][1]==""){show(i);note.Text="Fill in both fields.";return;}
+                try{
+                    Directory.CreateDirectory(Path.GetDirectoryName(ActionsPath));
+                    File.WriteAllText(ActionsPath,new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(draft));
+                    c.Close();
+                }catch{note.Text="Could not save actions.";}
+            };
+            c.ShowDialog(owner);
+        }
+    }
+    const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
     void Configure(){Configure(null);}
     void Configure(Action<Card> inspect) {
         if(busy) {if(active!=null)active.Activate();return;}
@@ -120,7 +187,7 @@ class Glance : Form {
     }
     void EditConnection(Action<Card> inspect=null) {
         using(var choices=new NightMenu())
-        using(var c=new Card("Settings",446)) {
+        using(var c=new Card("Settings",498)) {
 
             c.LabelAt("Provider",24,90);
             var list=c.ActionButton("",24,114,432,false,-3);
@@ -168,6 +235,13 @@ class Glance : Form {
             themes.Click+=(s,e)=>EditThemes(c);
             changeKey.Click+=(s,e)=>{Shortcut();refreshKey();};
             var save=c.ActionButton("Save",334,381,122,true);
+            c.ActionButton("Quick actions",24,435,168,false).Click+=(s,e)=>EditActions(c);
+            bool enabled=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,"Glance",null)!=null;
+            bool startup=enabled;
+            var boot=c.ActionButton("",201,435,255,false);
+            Action showBoot=()=>boot.Text="Launch at sign-in   /   "+(startup?"On":"Off");
+            showBoot();
+            boot.Click+=(s,e)=>{startup=!startup;showBoot();};
             login.Click+=async(s,e)=>{
                 login.Enabled=list.Enabled=save.Enabled=false;
                 note.Text="Complete sign-in in your browser. Waiting up to 3 minutes.";
@@ -178,7 +252,17 @@ class Glance : Form {
             };
             save.Click+=(s,e)=>{
                 var p=new Provider{Index=selected,Url=url.Text.Trim(),Model=model.Text.Trim(),Key=key.Text.Trim()};
-                try {p.Save();provider=p;c.Close();}
+                try {
+                    p.Validate();
+                    if(startup!=enabled){
+                        using(var run=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey)){
+                            if(startup)run.SetValue("Glance","\""+Application.ExecutablePath+"\"");
+                            else run.DeleteValue("Glance",false);
+                        }
+                        enabled=startup;
+                    }
+                    p.Save();provider=p;c.Close();
+                }
                 catch(ArgumentException ex){MessageBox.Show(c,ex.Message);}
                 catch {MessageBox.Show(c,"Could not save connection settings.");}
             };
@@ -217,7 +301,6 @@ class Glance : Form {
             var target=c.LabelAt("",24,91,false,280,24);
             Action refresh=()=>target.Text=provider==null?"Choose a connection in Settings":provider.Index==4?ChatPlan.Name:new Uri(provider.Url).Authority+"   /   "+provider.Model;
             refresh();
-            settings.Click+=(s,e)=>{EditConnection();c.RefreshTheme();refresh();};
             var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,121,432,130);
             preview.BackColor=Color.FromArgb(7,12,33);
             using(var path=Card.Round(0,0,preview.Width,preview.Height,c.Px(6)))preview.Region=new Region(path);
@@ -233,51 +316,71 @@ class Glance : Form {
             var status=c.LabelAt("Esc to dismiss",24,441,false,312,57);
             var retake=c.ActionButton("Retake",349,437,107,false);
             var copy=c.ActionButton("Copy answer",24,437,148,true);copy.Visible=false;
-            var answer=c.Add(new TextBox {Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical},24,121,432,295);
+            var answer=c.Add(new TextBox {Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical},24,121,432,246);
             answer.Visible=false;
-            string[] labels={"Explain","Read text","Translate","Debug"};
-            string[] questions={"Explain what’s in this screenshot.",
-                "Transcribe the visible text exactly, preserving line breaks.",
-                "Translate the visible text into English, preserving the layout.",
-                "Explain the visible error and suggest a fix."};
+            var actions=LoadActions();
+            var history=new System.Collections.Generic.List<string[]>();
+            string last="";
             var shortcuts=new GlassButton[4];
             bool pending=false;
             Action<string,string> submit=async(question,action)=>{
-                if(pending || answer.Visible)return;
+                if(pending)return;
                 if(provider==null){EditConnection();c.RefreshTheme();refresh();if(provider==null)return;}
                 if(String.IsNullOrWhiteSpace(question)){prompt.Focus();return;}
                 pending=true;
                 send.Enabled=settings.Enabled=retake.Enabled=prompt.Enabled=false;
                 foreach(var shortcut in shortcuts)shortcut.Enabled=false;
-                status.Text=action+"   ·   Waiting for a reply…";
+                status.Visible=copy.Visible=false;
+                answer.Visible=true;answer.BringToFront();
+                foreach(var shortcut in shortcuts)shortcut.Visible=false;
+                preview.Visible=size.Visible=hint.Visible=caption.Visible=false;
+                string previous=history.Count==0?"":answer.Text;
+                string prefix=previous+(previous.Length==0?"":"\r\n\r\n")+question+"\r\n\r\n";
+                answer.Text=prefix+"Waiting for a reply…";
+                bool started=false;
                 try {
                     byte[] bytes;
                     using(var stream=new MemoryStream()){image.Save(stream,ImageFormat.Png);bytes=stream.ToArray();}
-                    var text=await provider.Ask(question,bytes,cancel.Token);
+                    var text=await provider.Ask(question,bytes,cancel.Token,history,chunk=>{
+                        if(c.IsDisposed || cancel.IsCancellationRequested)return;
+                        if(!started){answer.Text=prefix;started=true;}
+                        answer.AppendText(chunk);
+                    });
                     if(cancel.IsCancellationRequested)return;
-                    status.Visible=false;answer.Text=text;answer.Visible=true;answer.BringToFront();answer.Focus();
-                    foreach(var shortcut in shortcuts)shortcut.Visible=false;
-                    prompt.Parent.Visible=preview.Visible=send.Visible=size.Visible=hint.Visible=caption.Visible=false;
-                    copy.Visible=true;c.AcceptButton=null;
-                    target.Text=action+"   /   "+target.Text;
-                } catch(OperationCanceledException){if(!c.IsDisposed)status.Text="Request timed out.";}
-                catch(InvalidOperationException ex){if(!c.IsDisposed)status.Text=ex.Message;}
-                catch{if(!c.IsDisposed)status.Text="Could not get a reply. Check your connection.";}
-                finally {
+                    last=text;
+                    history.Add(new[]{question,text});
+                    if(history.Count>6)history.RemoveAt(0);
+                    answer.Text=prefix+text;
+                    answer.SelectionStart=answer.TextLength;answer.ScrollToCaret();
+                    ((QuestionField)prompt).Hint="Ask a follow-up";
+                    prompt.Clear();copy.Text="Copy answer";copy.Visible=true;
+                } catch(Exception ex){
+                    if(!c.IsDisposed && !cancel.IsCancellationRequested){
+                        string error=ex is OperationCanceledException?"Request timed out.":ex is InvalidOperationException?ex.Message:"Request failed. Check your connection.";
+                        if(history.Count==0){
+                            answer.Visible=false;
+                            foreach(var shortcut in shortcuts)shortcut.Visible=true;
+                            preview.Visible=size.Visible=hint.Visible=caption.Visible=status.Visible=true;
+                            status.Text=error;
+                        }else{answer.Text=previous;copy.Visible=true;MessageBox.Show(c,error);}
+                    }
+                } finally {
                     pending=false;
                     if(!c.IsDisposed){
-                        send.Enabled=retake.Enabled=true;settings.Enabled=prompt.Enabled=!answer.Visible;
+                        send.Enabled=retake.Enabled=prompt.Enabled=true;settings.Enabled=!answer.Visible;
                         foreach(var shortcut in shortcuts)shortcut.Enabled=!answer.Visible;
+                        prompt.Focus();
                     }
                 }
             };
             for(int i=0;i<4;i++){
                 int index=i;
-                shortcuts[i]=c.ActionButton(labels[i],24+110*i,292,102,false,i);
-                shortcuts[i].Click+=(s,e)=>submit(questions[index],labels[index]);
+                shortcuts[i]=c.ActionButton(actions[i][0],24+110*i,292,102,false,i);
+                shortcuts[i].Click+=(s,e)=>submit(actions[index][1],actions[index][0]);
             }
+            settings.Click+=(s,e)=>{EditConnection();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++)shortcuts[i].Text=actions[i][0];};
             retake.Click+=(s,e)=>{c.DialogResult=DialogResult.Retry;};
-            copy.Click+=(s,e)=>{try{Clipboard.SetText(answer.Text);copy.Text="Copied";}catch{copy.Text="Retry";}};
+            copy.Click+=(s,e)=>{try{Clipboard.SetText(last);copy.Text="Copied";}catch{copy.Text="Retry";}};
             c.FormClosing+=(s,e)=>cancel.Cancel();
             c.Shown+=(s,e)=>prompt.Focus();
             c.AcceptButton=send;

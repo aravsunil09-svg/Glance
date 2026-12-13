@@ -8,7 +8,7 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 OUT.mkdir(parents=True, exist_ok=True)
-VERSION = "0.7.0"
+VERSION = "1.0.0"
 
 
 def read(name):
@@ -57,6 +57,7 @@ Description: Ask a vision model about a selected screen region
 files = {
     "./usr/bin/glance": b'#!/bin/sh\nexec /usr/bin/python3 -E -s /usr/lib/glance-overlay/glance.py "$@"\n',
     "./usr/lib/glance-overlay/glance.py": read("glance.py"),
+    "./usr/lib/glance-overlay/glance.svg": read("glance.svg"),
     "./usr/lib/glance-overlay/themes.py": read("themes.py"),
     "./usr/lib/glance-overlay/core.py": read("core.py"),
     "./usr/share/applications/glance.desktop": read("glance.desktop"),

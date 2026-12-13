@@ -19,6 +19,8 @@ class Handler(BaseHTTPRequestHandler):
                                  json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
         self.send_response(self.server.code)
         self.send_header("Location", "/redirected")
+        if self.server.body.startswith(b"data:"):
+            self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         self.wfile.write(self.server.body)
 
@@ -58,12 +60,21 @@ elif sys.argv[1:] == ["login"]:
 else:
     assert (home / "ok").exists()
     assert "forced_login_method=chatgpt" in sys.argv
-    assert sys.argv[sys.argv.index("-i")+1] == "crop.png"
-    assert "read-only" in sys.argv and "--ephemeral" in sys.argv
-    assert Path("crop.png").read_bytes() == b"image"
-    assert "question" in sys.stdin.read()
+    import json
+    assert sys.argv[1] == "app-server"
+    assert json.loads(input())["method"] == "initialize"
+    print(json.dumps({"id":1, "result":{}}), flush=True)
+    input()
+    params = json.loads(input())["params"]
+    assert params["ephemeral"] and params["sandbox"] == "read-only"
+    print(json.dumps({"id":2, "result":{"thread":{"id":"test"}}}), flush=True)
+    content = json.loads(input())["params"]["input"]
+    assert content[0]["text"] == "question"
+    assert content[1]["url"] == "data:image/png;base64,aW1hZ2U="
     (home / "workdir").write_text(os.getcwd())
-    Path("answer.txt").write_text("mock reply")
+    for chunk in ("mock ", "reply"):
+        print(json.dumps({"method":"item/agentMessage/delta", "params":{"delta":chunk}}))
+    print(json.dumps({"method":"turn/completed", "params":{"turn":{"status":"completed"}}}), flush=True)
 """)
             exe.chmod(0o700)
             with patch.dict(os.environ, PATH=d, OPENAI_API_KEY="fake", CODEX_API_KEY="fake"):
@@ -130,6 +141,27 @@ else:
         text, image = data["messages"][0]["content"]
         self.assertEqual(text["text"], "What?")
         self.assertEqual(image["image_url"]["url"], "data:image/png;base64,dGVzdA==")
+
+    def test_stream(self):
+        self.server.body = (b'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'
+                            b'data: {"choices":[{"delta":{"content":"b"}}]}\n\ndata: [DONE]\n\n')
+        chunks = []
+        result = core.ask(self.config, "dummy-key", "Again", b"image", [("Q", "A")], chunks.append)
+        self.assertEqual((result, chunks), ("ab", ["a", "b"]))
+        body = self.server.calls[0][1]
+        self.assertTrue(body["stream"])
+        self.assertEqual(body["messages"][1], {"role": "assistant", "content": "A"})
+
+    def test_preferences(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "glance/settings"):
+            draft = core.actions()
+            draft[0] = ["Outline", "Outline this"]
+            core.actions(draft)
+            self.assertEqual(core.actions()[0], draft[0])
+            core.startup(True)
+            self.assertIn("--startup", (Path(d) / "autostart/glance-overlay.desktop").read_text())
+            core.startup(False)
+            self.assertFalse(core.startup())
 
     def test_redirect(self):
         self.server.code = 302
