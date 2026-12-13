@@ -124,6 +124,23 @@ class Tests {
                     g.DrawString("greet('Glance')",font,Brushes.SkyBlue,22,113);
                 }
             }
+            bool settings=false;
+            app.TrayClick(MouseButtons.Left,card=>{
+                card.Opacity=0;
+                card.TopMost=false;
+                card.Location=new Point(-20000,-20000);
+                card.Shown+=(s,e)=>{
+                    settings=card.Text=="Settings" && FindButton(card,"Capture shortcut").Visible;
+                    if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
+                        using(var b=new Bitmap(card.Width,card.Height)){
+                            card.DrawToBitmap(b,card.ClientRectangle);
+                            b.Save("settings.png",System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    card.Close();
+                };
+            });
+            Check(settings,"tray left-click opens Settings");
             foreach(string name in new[]{"Explain","Read text","Translate","Debug","Send"}){
                 string tally=Path.GetTempFileName();
                 Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",tally);
@@ -136,6 +153,10 @@ class Tests {
                         var start=DateTime.UtcNow;
                         card.Shown+=(s,e)=>{
                             var btn=FindButton(card,name);
+                            foreach(Control child in card.Controls){
+                                if(child is GlassButton && (child.Region==null || child.Region.IsVisible(0,0) ||
+                                    child.BackColor.A!=255))throw new Exception("Unclipped button "+child.Text);
+                            }
                             if(name=="Explain" && Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
                                 using(var b=new Bitmap(card.Width,card.Height)){
                                     card.DrawToBitmap(b,card.ClientRectangle);

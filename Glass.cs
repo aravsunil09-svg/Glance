@@ -5,40 +5,94 @@ using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.IO;
 
+class NightMenu : ContextMenuStrip {
+    class Theme : ToolStripProfessionalRenderer {
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e){e.Graphics.Clear(Card.Ink);}
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
+            using(var b=new SolidBrush(e.Item.Selected?Card.Surface:Card.Ink))
+                e.Graphics.FillRectangle(b,new Rectangle(Point.Empty,e.Item.Size));
+        }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){
+            using(var p=new Pen(Card.Surface))e.Graphics.DrawRectangle(p,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
+            e.TextColor=e.Item.Selected?Card.Sky:Color.White;
+            base.OnRenderItemText(e);
+        }
+    }
+    public NightMenu(){Renderer=new Theme();ShowImageMargin=false;BackColor=Card.Ink;ForeColor=Color.White;}
+}
+
 class GlassButton : Button {
     internal bool Primary;
     internal int Symbol=-1;
     bool over,pressed;
     public GlassButton(){
         FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;Cursor=Cursors.Hand;
-        BackColor=Color.Transparent;FlatAppearance.MouseOverBackColor=Color.Transparent;
-        FlatAppearance.MouseDownBackColor=Color.Transparent;
+        BackColor=Card.Surface;FlatAppearance.MouseOverBackColor=Card.Surface;
+        FlatAppearance.MouseDownBackColor=Card.Surface;
         SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);
     }
     protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);over=true;Invalidate();}
     protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);over=pressed=false;Invalidate();}
     protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);pressed=true;Invalidate();}
     protected override void OnMouseUp(MouseEventArgs e){pressed=false;Invalidate();base.OnMouseUp(e);}
+    protected override void OnSizeChanged(EventArgs e){
+        base.OnSizeChanged(e);
+        if(Width<4 || Height<4)return;
+        // Clip the native child window too. A transparent Button buffer can otherwise
+        // expose black pixels outside the path when the form is layered on Windows.
+        using(var clip=Card.Round(0,0,Width,Height,Math.Max(3,Font.Size*.4f)))
+            Region=new Region(clip);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e){
+        e.Graphics.Clear(Card.Ink);
+    }
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         bool glow=Enabled&&(over||Focused && ShowFocusCues);
-        var light=Primary&&Enabled;
-        var tint=glow?Color.FromArgb(41,110,125):Color.FromArgb(25,65,80);
-        using(var shape=Card.Round(1,1,Width-3,Height-3,Font.Size*.76f))
-        using(var brush=new LinearGradientBrush(ClientRectangle,
-            light?(glow?Color.White:Card.Mint):tint,
-            light?Color.FromArgb(83,212,235):Color.FromArgb(13,43,62),36f))
-        using(var edge=new Pen(glow?Card.Mint:Color.FromArgb(95,108,201,208),glow?2:1)){
-            g.FillPath(brush,shape);g.DrawPath(edge,shape);
+        bool light=Primary&&Enabled;
+        Color accent=Symbol<0?Card.Sky:Card.Accents[Symbol];
+        Color fill=light?(glow?Color.FromArgb(255,175,157):Card.Coral):
+            (glow?Color.FromArgb(39,57,104):Card.Surface);
+        if(pressed && Enabled)fill=light?Color.FromArgb(238,118,121):Color.FromArgb(47,67,121);
+        using(var bg=new SolidBrush(fill))
+        using(var face=Card.Round(0,0,Width,Height,Math.Max(3,Font.Size*.4f)))g.FillPath(bg,face);
+        if(glow && !light){
+            using(var b=new SolidBrush(accent))g.FillRectangle(b,0,Height-3,Width,3);
         }
-        Color fg=Enabled?(light?Card.Ink:Color.FromArgb(231,251,255)):Card.Muted;
+        Color fg=Enabled?(light?Card.Ink:Color.FromArgb(228,235,255)):Card.Muted;
         var area=ClientRectangle;
+        if(Symbol==-3){
+            using(var p=new Pen(Card.Sky,1.6f)){
+                int x=Width-(int)(Font.Size*1.4f), y=Height/2, d=(int)(Font.Size*.33f);
+                g.DrawLines(p,new Point[]{new Point(x-d,y-2),new Point(x,y+2),new Point(x+d,y-2)});
+            }
+            area.X+=(int)Font.Size;
+            TextRenderer.DrawText(g,Text,Font,area,fg,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+            return;
+        }
+        if(Symbol==-2){
+            var state=g.Save();
+            g.TranslateTransform(Width*.5f,Height*.5f);
+            g.ScaleTransform(Font.Size/15,Font.Size/15);
+            using(var p=new Pen(fg,1.7f){StartCap=LineCap.Round,EndCap=LineCap.Round}){
+                for(int i=-1;i<=1;i++){
+                    int x=i==0?4:-4;
+                    g.DrawLine(p,-9,i*6,x-2,i*6);
+                    g.DrawLine(p,x+2,i*6,9,i*6);
+                    g.DrawEllipse(p,x-2,i*6-2,4,4);
+                }
+            }
+            g.Restore(state);
+            return;
+        }
         if(Symbol>=0){
             var state=g.Save();
-            g.TranslateTransform(Width*.5f,Height*.32f);
+            g.TranslateTransform(Width*.5f,Height*.33f);
             g.ScaleTransform(Font.Size/15,Font.Size/15);
-            Icon(g,Symbol,Enabled?Card.Mint:Card.Muted);
+            Icon(g,Symbol,Enabled?accent:Card.Muted);
             g.Restore(state);
             area.Y=Height/2;area.Height=Height*2/5;
         }
@@ -83,8 +137,10 @@ class QuestionField : TextBox {
 }
 
 class Card : Form {
-    public static readonly Color Mint=Color.FromArgb(108,255,217),Ink=Color.FromArgb(6,23,37),
-        Muted=Color.FromArgb(169,205,218),Surface=Color.FromArgb(12,40,56);
+    public static readonly Color Sky=Color.FromArgb(104,209,255),Ink=Color.FromArgb(12,18,47),
+        Coral=Color.FromArgb(255,144,136),Muted=Color.FromArgb(162,179,215),Surface=Color.FromArgb(25,36,74);
+    public static readonly Color[] Accents={Coral,Sky,Color.FromArgb(195,174,255),Color.FromArgb(111,225,202)};
+    readonly ToolTip tips=new ToolTip();
     readonly float scale;
     public int Px(int n){return Math.Max(1,(int)Math.Round(n*scale));}
     public Func<Keys,bool> Recording;
@@ -107,11 +163,11 @@ class Card : Form {
         ClientSize=new Size(Px(480),Px(height));
         Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
         Font=new Font("Segoe UI",Px(15),FontStyle.Regular,GraphicsUnit.Pixel);
-        using(var shape=Round(0,0,Width,Height,Px(23))) Region=new Region(shape);
-        Opacity=.90;
-        var heading=LabelAt(title,60,18,true);heading.MouseDown+=DragHeader;
+        using(var shape=Round(0,0,Width,Height,Px(11))) Region=new Region(shape);
+        Opacity=.96;
+        var heading=LabelAt(title,54,20,true);heading.MouseDown+=DragHeader;
         MouseDown+=DragHeader;
-        var close=ActionButton("×",419,15,38,false);
+        var close=ActionButton("×",419,18,38,false);
         close.AccessibleName="Close";close.Font=new Font(Font.FontFamily,Px(21),GraphicsUnit.Pixel);
         close.Click+=(s,e)=>Close();
     }
@@ -124,21 +180,85 @@ class Card : Form {
         if(keyData==Keys.Escape){Close();return true;}
         return base.ProcessCmdKey(ref msg,keyData);
     }
-    protected override void OnPaintBackground(PaintEventArgs e){
-        var g=e.Graphics;
-        g.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var b=new LinearGradientBrush(ClientRectangle,Color.FromArgb(12,73,83),Color.FromArgb(6,18,37),55f)){
-            b.InterpolationColors=new ColorBlend{Colors=new[]{Color.FromArgb(12,76,85),Ink,Color.FromArgb(11,36,61)},Positions=new[]{0f,.56f,1f}};
-            g.FillRectangle(b,ClientRectangle);
+    // A single sky across the title bar, in logical pixels.
+    void PaintSky(Graphics g){
+        using(var brush=new LinearGradientBrush(new Rectangle(0,0,480,76),Ink,Surface,90f)){
+            brush.InterpolationColors=new ColorBlend{
+                Colors=new[]{Color.FromArgb(9,17,49),Color.FromArgb(19,58,111),Color.FromArgb(91,90,151),
+                    Color.FromArgb(250,124,135),Color.FromArgb(37,37,81)},
+                Positions=new[]{0f,.44f,.65f,.83f,1f}};
+            g.FillRectangle(brush,0,0,480,76);
         }
-        using(var border=Round(1,1,Width-3,Height-3,Px(22)))
-        using(var pen=new Pen(Color.FromArgb(130,100,230,227),1.5f))g.DrawPath(pen,border);
-        var state=g.Save();
-        g.TranslateTransform(Px(36),Px(34));g.ScaleTransform(scale*1.12f,scale*1.12f);
-        GlassButton.Icon(g,4,Mint);g.Restore(state);
+        var stars=new Random(32);
+        for(int i=0;i<105;i++){
+            float x=stars.Next(480),y=stars.Next(47);
+            float d=stars.Next(6,17)*.08f;
+            using(var point=new SolidBrush(Color.FromArgb(stars.Next(60,215),195,225,255)))
+                g.FillEllipse(point,x,y,d,d);
+        }
+        using(var glow=new GraphicsPath()){
+            glow.AddEllipse(169,18,172,86);
+            using(var b=new PathGradientBrush(glow)){
+                b.CenterColor=Color.FromArgb(244,255,191,153);
+                b.SurroundColors=new[]{Color.FromArgb(0,253,78,110)};
+                g.FillPath(b,glow);
+            }
+        }
+        using(var haze=new SolidBrush(Color.FromArgb(92,255,134,142)))g.FillEllipse(haze,219,54,70,5);
+        using(var sun=new SolidBrush(Color.FromArgb(255,237,204)))g.FillEllipse(sun,246,51,18,18);
+        using(var haze=new Pen(Color.FromArgb(102,251,186,181),.7f)){
+            g.DrawLine(haze,188,54,235,54);g.DrawLine(haze,257,49,279,49);
+            g.DrawLine(haze,215,52,232,52);g.DrawLine(haze,270,56,347,56);
+        }
+        using(var glint=new Pen(Color.FromArgb(163,119,224,255),.8f)){
+            g.DrawLine(glint,231,21,277,21);g.DrawLine(glint,256,22,293,30);g.DrawLine(glint,254,13,254,30);
+            g.FillEllipse(Brushes.White,252.5f,19.5f,3,3);
+        }
+        Ridge(g,Color.FromArgb(75,65,111),new[]{0,37,135,47,161,42,191,56,211,52,235,61,263,65,294,53,309,55,366,29,480,53});
+        Ridge(g,Color.FromArgb(35,40,83),new[]{0,51,125,26,161,35,187,51,207,53,229,64,260,68,292,60,327,35,338,39,366,24,423,42,480,27});
+        Ridge(g,Ink,new[]{0,41,113,33,148,51,171,48,194,60,240,71,271,70,313,56,323,58,367,41,411,51,480,32});
+        using(var shade=new LinearGradientBrush(new Rectangle(0,0,480,76),Ink,Ink,0f)){
+            shade.InterpolationColors=new ColorBlend{Colors=new[]{Ink,Color.FromArgb(221,Ink),Color.FromArgb(0,Ink),Color.FromArgb(0,Ink),Color.FromArgb(215,Ink),Ink},
+                Positions=new[]{0f,.24f,.45f,.57f,.81f,1f}};
+            g.FillRectangle(shade,0,0,480,76);
+        }
+    }
+    static void Ridge(Graphics g,Color color,int[] xy){
+        var pts=new Point[xy.Length/2+2];
+        for(int i=0;i<xy.Length;i+=2)pts[i/2]=new Point(xy[i],xy[i+1]);
+        pts[pts.Length-2]=new Point(480,77);pts[pts.Length-1]=new Point(0,77);
+        using(var b=new SolidBrush(color))g.FillPolygon(b,pts);
+    }
+    Bitmap backdrop;
+    protected override void Dispose(bool disposing){
+        if(disposing)tips.Dispose();
+        if(disposing && backdrop!=null){backdrop.Dispose();backdrop=null;}
+        base.Dispose(disposing);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e){
+        if(scale<=0 || Width<2 || Height<2){e.Graphics.Clear(Ink);return;}
+        if(backdrop==null){
+            backdrop=new Bitmap(Width,Height);
+            using(var g=Graphics.FromImage(backdrop)){
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.Clear(Ink);
+                g.ScaleTransform(scale,scale);
+                var sky=g.Save();
+                g.SetClip(new Rectangle(0,0,480,76));
+                PaintSky(g);
+                g.Restore(sky);
+                using(var line=new Pen(Color.FromArgb(45,57,98)))g.DrawLine(line,22,76,458,76);
+                g.TranslateTransform(34,37);
+                GlassButton.Icon(g,4,Coral);
+                g.ResetTransform();
+                using(var border=Round(.5f,.5f,Width-1.5f,Height-1.5f,Px(11)))
+                using(var pen=new Pen(Color.FromArgb(61,78,128)))g.DrawPath(pen,border);
+            }
+        }
+        e.Graphics.DrawImageUnscaled(backdrop,0,0);
     }
     public T Add<T>(T v,int x,int y,int w,int h) where T:Control {
-        if(v is Label || v is GlassButton)v.BackColor=Color.Transparent;
+        if(v is Label)v.BackColor=Color.Transparent;
         else v.BackColor=Surface;
         v.ForeColor=Color.White;
         Controls.Add(v);v.SetBounds(Px(x),Px(y),Px(w),Px(h));return v;
@@ -146,12 +266,12 @@ class Card : Form {
     public Label LabelAt(string text,int x,int y,bool heading=false,int w=432,int h=26) {
         var l=Add(new Label{Text=text,AutoEllipsis=true,UseMnemonic=false},x,y,heading?222:w,heading?36:h);
         l.ForeColor=heading?Color.White:Muted;
-        if(heading)l.Font=new Font("Segoe UI Semibold",Px(23),FontStyle.Regular,GraphicsUnit.Pixel);
+        if(heading)l.Font=new Font("Consolas",Px(23),FontStyle.Bold,GraphicsUnit.Pixel);
         return l;
     }
     public TextBox Field(int y,int width=432,string hint=null) {
         var panel=Add(new Panel(),24,y,width,36);
-        using(var p=Round(0,0,panel.Width,panel.Height,Px(9)))panel.Region=new Region(p);
+        using(var p=Round(0,0,panel.Width,panel.Height,Px(6)))panel.Region=new Region(p);
         var field=new QuestionField{Hint=hint,BorderStyle=BorderStyle.None,BackColor=Surface,ForeColor=Color.White,Font=Font};
         panel.Controls.Add(field);field.SetBounds(Px(11),(panel.Height-field.PreferredHeight)/2,panel.Width-Px(22),field.PreferredHeight);
         panel.Click+=(s,e)=>field.Focus();
@@ -161,14 +281,16 @@ class Card : Form {
             panel.Paint+=(s,e)=>{
                 if(!field.Focused)return;
                 e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-                using(var pen=new Pen(Color.FromArgb(150,108,255,217)))
-                using(var shape=Round(1,1,panel.Width-3,panel.Height-3,Px(9)))e.Graphics.DrawPath(pen,shape);
+                using(var pen=new Pen(Color.FromArgb(180,104,209,255)))
+                using(var shape=Round(1,1,panel.Width-3,panel.Height-3,Px(6)))e.Graphics.DrawPath(pen,shape);
             };
         }
         return field;
     }
     public GlassButton ActionButton(string text,int x,int y,int w,bool primary,int icon=-1) {
-        return Add(new GlassButton{Text=text,Primary=primary,Symbol=icon},x,y,w,icon>=0?78:38);
+        var button=Add(new GlassButton{Text=text,Primary=primary,Symbol=icon},x,y,w,icon>=0?72:38);
+        if(icon==-2){button.AccessibleName=text;tips.SetToolTip(button,text);}
+        return button;
     }
 }
 

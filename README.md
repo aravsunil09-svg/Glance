@@ -2,12 +2,12 @@
 
 Select part of your screen, review the crop, and ask a vision model about it. **Explain, Read text, Translate and Debug send the crop immediately when clicked.** Selecting an area alone sends nothing. For a custom question, type it and press Enter or Send.
 
-The blue-green overlay is translucent on Windows and on Linux with a compositor. Drag the title to move it. Press Esc to close it.
+The navy overlay is slightly translucent on Windows and on Linux with a compositor. Drag the title to move it. Press Esc to close it.
 
 ## Use your ChatGPT plan
 
 1. On Windows, Glance can use the CLI bundled with the installed Codex desktop app. No npm installation is required. Glance checks PATH, the Windows app package, then the standard npm directory. On Linux or without the desktop app, install a recent [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) and make sure your desktop session can find it on PATH. Restart Glance after installation.
-2. Choose **ChatGPT via Codex** in Settings (Connection on Linux). For an upgrade, right-click the Windows tray icon or use **glance --settings** on Linux. Existing connections are preserved until you save.
+2. Choose **ChatGPT via Codex** in Settings (Connection on Linux). For an upgrade, left-click the Windows tray icon or use **glance --settings** on Linux. Existing connections are preserved until you save.
 3. Click **Sign in with ChatGPT**, complete the browser sign-in with your eligible account and click **Save**. Glance uses its own Codex session. Your regular CLI sign-in is separate.
 4. Capture, review and send. The answer appears in the overlay. The CLI selects the model. Each question starts a new ephemeral session without this chat's history or memory.
 
@@ -24,9 +24,9 @@ The plan option writes the selected PNG and reply to a temporary directory durin
 
 1. Open Glance.exe on Windows 10 (modern builds) or 11 with .NET Framework 4.8. To build from source, run build.cmd first.
 2. Choose a provider, check the model ID, and enter an API key for hosted services. Save to dismiss the connection window. Closing without saving leaves Glance in the tray.
-3. Press **Ctrl + Shift + Space** or left-click the mint tray icon. Drag in any direction. Escape or right-click cancels selection.
+3. Press **Ctrl + Shift + Space** or your custom shortcut to capture. You can also right-click the tray icon and choose **Capture**. Drag in any direction. Escape or right-click cancels selection.
 4. Review the crop and destination. Click any quick action to send immediately, or type a custom question and use **Send** or Enter. Use Retake for another crop. Copy puts the answer on the clipboard. Close or Escape returns to the tray.
-5. Right-click the tray icon for **Capture shortcut**, **Settings** or Quit. In Capture shortcut, click the current binding, press a new combination and click Save. Use Ctrl, Shift or Alt with a letter, number or Space, or F1–F11. Reset default restores Ctrl + Shift + Space when saved. A conflict leaves your existing binding active. Glance does not install itself at startup.
+5. Left-click the tray icon to open **Settings**. Right-click the tray icon for **Capture shortcut**, **Settings** or Quit. In Capture shortcut, click the current binding, press a new combination and click Save. Use Ctrl, Shift or Alt with a letter, number or Space, or F1–F11. Reset default restores Ctrl + Shift + Space when saved. A conflict leaves your existing binding active. Glance does not install itself at startup.
 
 ## Linux
 
@@ -36,7 +36,7 @@ Glance uses GTK 3 and Python 3.9+. It runs on demand and exits when dismissed. N
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_0.4.0_all.deb
+    sudo apt install ./glance-overlay_0.5.0_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 

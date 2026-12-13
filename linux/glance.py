@@ -18,28 +18,69 @@ PORTAL = "org.freedesktop.portal.Desktop"
 REQUEST = "org.freedesktop.portal.Request"
 CSS = b"""
 window.glass {
-    background-image: linear-gradient(145deg, rgba(12,76,85,.93), rgba(6,23,37,.91) 53%, rgba(11,36,61,.94));
-    background-color: transparent; color: #e9faff;
-    border: 1px solid rgba(111,241,239,.56); border-radius: 20px;
+    background: rgba(12,18,47,.96); color: #e4ebff;
+    border: 1px solid #3d4e80; border-radius: 11px;
 }
-window.solid { background-color: #061725; border-radius: 0; }
+window.solid { background-color: #0c122f; border-radius: 0; }
 label { color: inherit; }
-.title { font-size: 22px; font-weight: 600; color: #f1ffff; }
-.hint { color: #6cffd9; }
-button, entry, textview text {
-    background: #0c2838; color: #effdff; border: 1px solid rgba(129,222,238,.35);
-    border-radius: 11px; padding: 9px 12px; box-shadow: none; text-shadow: none;
+.title { font: bold 22px monospace; color: #f1f5ff; }
+.hint { color: #68d1ff; font: bold 14px monospace; }
+button, entry, textview text, menu, menuitem {
+    background: #19244a; color: #e4ebff; border: none;
+    border-radius: 6px; padding: 9px 12px; box-shadow: none; text-shadow: none;
 }
-button { background-image: linear-gradient(145deg, #194150, #0d2b3e); }
-button:hover, button:focus { background: #225c68; border-color: #6cffd9; }
-button.primary { background-image: linear-gradient(115deg, #6cffd9, #53d4eb); color: #061725; font-weight: bold; }
-button.primary:hover { background: #aaffed; }
+button:hover, button:focus, menuitem:hover { background: #273968; box-shadow: inset 0 -2px #68d1ff; }
+button.primary { background: #ff9088; color: #0c122f; font-weight: bold; }
+button.primary:hover { background: #ffaf9d; }
 button:disabled { opacity: 0.5; }
 button.quick { padding: 12px 5px; }
-button.quick image { color: #6cffd9; margin: 0 0 6px; }
-entry:focus { border-color: #6cffd9; }
-entry placeholder { color: #accbd7; }
+button.quick image { color: #ff9088; margin: 0 0 6px; }
+button.quick:nth-child(2) image { color: #68d1ff; }
+button.quick:nth-child(3) image { color: #c3aeff; }
+button.quick:nth-child(4) image { color: #6fe1ca; }
+entry:focus { box-shadow: inset 0 -1px #68d1ff; }
+entry placeholder { color: #a2b3d7; }
 """
+
+
+def skyline(widget, cr):
+    import cairo
+    import random
+    width = widget.get_allocated_width()
+    cr.translate((width - 300) / 2, 0)
+    sky = cairo.LinearGradient(0, 0, 0, 58)
+    for y, color in [(0, (0.05, 0.08, 0.2)), (0.5, (.10, .26, .49)),
+                     (.77, (.97, .49, .54)), (1, (.18, .19, .38))]:
+        sky.add_color_stop_rgb(y, *color)
+    cr.rectangle(0, 0, 300, 58)
+    cr.set_source(sky)
+    cr.fill()
+    rng = random.Random(32)
+    cr.set_source_rgba(.7, .89, 1, .7)
+    for _ in range(55):
+        cr.rectangle(rng.randrange(300), rng.randrange(34), 1, 1)
+    cr.fill()
+    cr.set_source_rgb(1, .93, .8)
+    cr.arc(150, 45, 8, 0, 6.29)
+    cr.fill()
+    cr.set_source_rgb(.56, .87, 1)
+    cr.rectangle(130, 14, 40, 1)
+    cr.rectangle(150, 7, 1, 15)
+    cr.fill()
+    for rgb, heights in [((.17,.2,.4), [31,18,32,28,42,47,39,24,34,18,35]),
+                         ((.047,.071,.184), [24,31,28,43,47,54,49,37,40,29,22])]:
+        cr.set_source_rgb(*rgb)
+        cr.move_to(0, 58)
+        for i, y in enumerate(heights):
+            cr.line_to(i * 30, y)
+        cr.line_to(300, 58)
+        cr.fill()
+    shade = cairo.LinearGradient(0, 0, 300, 0)
+    for x, alpha in [(0,1),(.2,.88),(.44,0),(.6,0),(1,1)]:
+        shade.add_color_stop_rgba(x,.047,.071,.184,alpha)
+    cr.set_source(shade)
+    cr.rectangle(0, 0, 300, 58)
+    cr.fill()
 
 
 def row():
@@ -120,7 +161,14 @@ class Glance:
         self.window.resize(width, 1)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
         self.window.add(box)
-        header = add(box, row())
+        banner = add(box, Gtk.Overlay())
+        sky = Gtk.DrawingArea()
+        sky.set_size_request(320, 58)
+        sky.connect("draw", skyline)
+        banner.add(sky)
+        header = row()
+        header.set_valign(Gtk.Align.CENTER)
+        banner.add_overlay(header)
         handle = add(header, Gtk.EventBox(visible_window=False), True)
         handle.connect("button-press-event", lambda _, e: self.window.begin_move_drag(
             e.button, int(e.x_root), int(e.y_root), e.time) if e.button == 1 else None)
@@ -307,9 +355,9 @@ class Glance:
             if start and end:
                 x, y = start
                 cr.rectangle(x, y, end[0] - x, end[1] - y)
-                cr.set_source_rgba(.45, .92, .75, .18)
+                cr.set_source_rgba(.41, .82, 1, .18)
                 cr.fill_preserve()
-                cr.set_source_rgb(.45, .92, .75)
+                cr.set_source_rgb(.41, .82, 1)
                 cr.set_line_width(2)
                 cr.stroke()
 
@@ -350,7 +398,7 @@ class Glance:
         self.image = image
         label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
         add(box, Gtk.Image.new_from_pixbuf(resize(image, 440, 190)))
-        label(box, "Click an action to send").get_style_context().add_class("hint")
+        label(box, "QUICK ACTIONS  /  Sends immediately").get_style_context().add_class("hint")
         choices = add(box, row())
         choices.set_homogeneous(True)
         compose = add(box, row())

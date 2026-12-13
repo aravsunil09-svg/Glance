@@ -10,8 +10,8 @@ class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
     void UpdateShortcut(){
-        string key=hotkey.Id==0?"Click to capture":CaptureKey.Display(hotkey.Current);
-        capture.Text="Capture    "+key;tray.Text="Glance  |  "+key;
+        string key=hotkey.Id==0?"Shortcut unavailable":CaptureKey.Display(hotkey.Current);
+        capture.Text="Capture    "+key;tray.Text="Glance settings  |  "+key;
     }
     void Shortcut(){
         if(busy && (active==null || active.Text!="Settings"))return;
@@ -20,9 +20,9 @@ class Glance : Form {
         using(var c=new Card("Capture shortcut",286)){
             active=c;
             Keys pending=hotkey.Id==0?CaptureKey.Load():hotkey.Current;
-            c.LabelAt("Click the shortcut, then press your new keys.",24,75);
-            var record=c.ActionButton(CaptureKey.Display(pending),24,111,432,false);
-            var note=c.LabelAt("Use modifiers with a letter, digit or Space, or F1–F11.",24,158,false,432,54);
+            c.LabelAt("Click the shortcut, then press your new keys.",24,88);
+            var record=c.ActionButton(CaptureKey.Display(pending),24,119,432,false);
+            var note=c.LabelAt("Use modifiers with a letter, digit or Space, or F1–F11.",24,169,false,432,54);
             var reset=c.ActionButton("Reset default",24,222,150,false);
             var save=c.ActionButton("Save",330,222,126,true);
             Action stop=()=>{c.Recording=null;record.Text=CaptureKey.Display(pending);save.Enabled=true;};
@@ -64,70 +64,89 @@ class Glance : Form {
     internal Glance(Provider testProvider){provider=testProvider;}
     public Glance() {
         ShowInTaskbar=false;
-        var menu=new ContextMenuStrip();
+        var menu=new NightMenu();
         capture=menu.Items.Add("Capture",null,(s,e)=>Snip());
         menu.Items.Add("Capture shortcut...",null,(s,e)=>Shortcut());
         menu.Items.Add("Settings...",null,(s,e)=>Configure());
         menu.Items.Add("Quit Glance",null,(s,e)=>Application.Exit());
         using(var b=new Bitmap(32,32)) {
             using(var g=Graphics.FromImage(b)) {
-                g.Clear(Card.Mint);
-                g.DrawRectangle(new Pen(Card.Ink,3),6,6,20,20);
-                g.FillEllipse(new SolidBrush(Card.Ink),12,12,8,8);
+                g.Clear(Card.Ink);
+                g.DrawRectangle(new Pen(Card.Sky,3),6,6,20,20);
+                g.FillEllipse(new SolidBrush(Card.Coral),12,12,8,8);
             }
             var h=b.GetHicon();
             tray=new NotifyIcon {Icon=(Icon)Icon.FromHandle(h).Clone(),Text="Glance  |  Ctrl + Shift + Space",ContextMenuStrip=menu,Visible=true};
             DestroyIcon(h);
         }
-        tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left) Snip();};
+        tray.MouseClick+=(s,e)=>TrayClick(e.Button);
         Application.ApplicationExit+=(s,e)=>{hotkey.Stop(Handle);tray.Dispose();};
         bool registered=hotkey.Bind(Handle,CaptureKey.Load(),false)==null;UpdateShortcut();
         try {provider=Provider.Load();} catch {MessageBox.Show("Could not read the saved connection. Please reconnect.");}
-        if(!registered) MessageBox.Show("Shortcut in use. Click the Glance tray icon to capture.");
+        if(!registered) MessageBox.Show("Shortcut in use. Click the tray icon to change the shortcut.");
         if(provider==null) BeginInvoke((Action)Configure);
     }
     protected override void WndProc(ref System.Windows.Forms.Message m) {
         if(m.Msg==0x312) { if(!busy && m.WParam.ToInt32()==hotkey.Id)BeginInvoke((Action)Snip); return; }
         base.WndProc(ref m);
     }
-    void Configure() {
+    internal void TrayClick(MouseButtons button,Action<Card> inspect=null){
+        if(button==MouseButtons.Left)Configure(inspect);
+    }
+    void Configure(){Configure(null);}
+    void Configure(Action<Card> inspect) {
         if(busy) {if(active!=null)active.Activate();return;}
         busy=true;
-        try { EditConnection(); } finally {busy=false;}
+        try { EditConnection(inspect); } finally {busy=false;}
     }
-    void EditConnection() {
-        using(var c=new Card("Settings",424)) {
+    void EditConnection(Action<Card> inspect=null) {
+        using(var choices=new NightMenu())
+        using(var c=new Card("Settings",446)) {
 
-            c.LabelAt("Provider",24,66);
-            var list=c.Add(new ComboBox {FlatStyle=FlatStyle.Flat,DropDownStyle=ComboBoxStyle.DropDownList},24,92,432,30);
-            list.Items.AddRange(Provider.Names);
-            var urlLabel=c.LabelAt("Chat completions URL",24,137);
-            var url=c.Field(163);
-            var modelLabel=c.LabelAt("Model ID",24,204);
-            var model=c.Field(230);
-            var keyLabel=c.LabelAt("API key   /   optional for local models",24,271);
-            var key=c.Field(297);
+            c.LabelAt("Provider",24,90);
+            var list=c.ActionButton("",24,114,432,false,-3);
+            list.AccessibleName="Provider";
+            int selected=provider==null?4:provider.Index;
+            var urlLabel=c.LabelAt("Chat completions URL",24,160);
+            var url=c.Field(182);
+            var modelLabel=c.LabelAt("Model ID",24,225);
+            var model=c.Field(250);
+            var keyLabel=c.LabelAt("API key   /   optional for local models",24,292);
+            var key=c.Field(317);
             key.UseSystemPasswordChar=true;
-            var plan=c.LabelAt("Uses your ChatGPT plan's Codex allowance.",24,137);
-            var login=c.ActionButton("Sign in with ChatGPT",24,178,250,true);
-            var help=c.ActionButton("Get Codex CLI",282,178,174,false);
+            var plan=c.LabelAt("Uses your ChatGPT plan's Codex allowance.",24,165);
+            var login=c.ActionButton("Sign in with ChatGPT",24,198,250,true);
+            var help=c.ActionButton("Get Codex CLI",282,198,174,false);
             help.Click+=(s,e)=>System.Diagnostics.Process.Start("https://developers.openai.com/codex/cli/");
-            var note=c.LabelAt("Uses the Codex desktop app or CLI. No API key is used.",24,238,false,432,88);
+            var note=c.LabelAt("Uses the Codex desktop app or CLI. No API key is used.",24,254,false,432,56);
+            var keyInfo=c.LabelAt("",24,324,false,432);
+            keyInfo.Font=new Font("Consolas",c.Px(14),GraphicsUnit.Pixel);
+            keyInfo.ForeColor=Card.Sky;
+            Action refreshKey=()=>keyInfo.Text="CAPTURE   /   "+(hotkey.Id!=0?CaptureKey.Display(hotkey.Current):"Unavailable");
+            refreshKey();
             using(var lifetime=new CancellationTokenSource()){
             c.FormClosing+=(s,e)=>lifetime.Cancel();
-            list.SelectedIndexChanged+=(s,e)=>{
-                int i=list.SelectedIndex;
+            Action<int> select=i=>{
+                selected=i;
+                list.Text=Provider.Names[i];
                 foreach(Control item in new Control[]{urlLabel,url.Parent,modelLabel,model.Parent,keyLabel,key.Parent})item.Visible=i!=4;
-                plan.Visible=login.Visible=note.Visible=help.Visible=i==4;
+                keyInfo.Visible=plan.Visible=login.Visible=note.Visible=help.Visible=i==4;
                 url.ReadOnly=i!=3;
                 url.Text=Provider.Urls[i];model.Text=Provider.Models[i];key.Clear();
             };
-            list.SelectedIndex=provider==null?4:provider.Index;
+            choices.Font=c.Font;
+            for(int i=0;i<Provider.Names.Length;i++){
+                int index=i;
+                var item=choices.Items.Add(Provider.Names[i],null,(s,e)=>{if(index!=selected)select(index);});
+                item.AutoSize=false;item.Size=new Size(list.Width-2,c.Px(34));
+            }
+            list.Click+=(s,e)=>choices.Show(list,0,list.Height);
+            select(selected);
             if(provider!=null) {url.Text=provider.Url; model.Text=provider.Model; key.Text=provider.Key;}
             url.TextChanged+=(s,e)=>key.Clear();
-            var changeKey=c.ActionButton("Capture shortcut",24,361,203,false);
-            changeKey.Click+=(s,e)=>Shortcut();
-            var save=c.ActionButton("Save",334,361,122,true);
+            var changeKey=c.ActionButton("Capture shortcut",24,381,203,false);
+            changeKey.Click+=(s,e)=>{Shortcut();refreshKey();};
+            var save=c.ActionButton("Save",334,381,122,true);
             login.Click+=async(s,e)=>{
                 login.Enabled=list.Enabled=save.Enabled=false;
                 note.Text="Complete sign-in in your browser. Waiting up to 3 minutes.";
@@ -137,12 +156,13 @@ class Glance : Form {
                 finally{if(!c.IsDisposed)login.Enabled=list.Enabled=save.Enabled=true;}
             };
             save.Click+=(s,e)=>{
-                var p=new Provider{Index=list.SelectedIndex,Url=url.Text.Trim(),Model=model.Text.Trim(),Key=key.Text.Trim()};
+                var p=new Provider{Index=selected,Url=url.Text.Trim(),Model=model.Text.Trim(),Key=key.Text.Trim()};
                 try {p.Save();provider=p;c.Close();}
                 catch(ArgumentException ex){MessageBox.Show(c,ex.Message);}
                 catch {MessageBox.Show(c,"Could not save connection settings.");}
             };
             c.AcceptButton=save;
+            if(inspect!=null)inspect(c);
             var previous=active;active=c;c.ShowDialog(previous);active=previous;
             }
         }
@@ -169,27 +189,30 @@ class Glance : Form {
         finally {busy=false;active=null;}
     }
     internal bool Review(Bitmap image,Action<Card> inspect=null) {
-        using(var c=new Card("Glance",508))
+        using(var c=new Card("Glance",502))
         using(var cancel=new CancellationTokenSource()) {
             active=c;
-            var settings=c.ActionButton("Settings",309,15,102,false);
-            var target=c.LabelAt("",24,65,false,432,24);
+            var settings=c.ActionButton("Settings",372,18,38,false,-2);
+            var target=c.LabelAt("",24,91,false,280,24);
             Action refresh=()=>target.Text=provider==null?"Choose a connection in Settings":provider.Index==4?ChatPlan.Name:new Uri(provider.Url).Authority+"   /   "+provider.Model;
             refresh();
             settings.Click+=(s,e)=>{EditConnection();refresh();};
-            var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,96,432,145);
-            preview.BackColor=Color.FromArgb(4,20,32);
-            using(var path=Card.Round(0,0,preview.Width,preview.Height,c.Px(12)))preview.Region=new Region(path);
-            var caption=c.LabelAt("Click an action to send",24,258,false,255);
-            caption.ForeColor=Card.Mint;
-            var size=c.LabelAt(image.Width+" × "+image.Height+" px",280,258,false,176);
-            size.TextAlign=ContentAlignment.TopRight;
-            var prompt=c.Field(381,334,"Ask a custom question");
+            var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,121,432,130);
+            preview.BackColor=Color.FromArgb(7,12,33);
+            using(var path=Card.Round(0,0,preview.Width,preview.Height,c.Px(6)))preview.Region=new Region(path);
+            var caption=c.LabelAt("QUICK ACTIONS",24,267,false,215);
+            caption.ForeColor=Card.Sky;
+            caption.Font=new Font("Consolas",c.Px(14),FontStyle.Bold,GraphicsUnit.Pixel);
+            var hint=c.LabelAt("Sends immediately",241,265,false,215);
+            hint.TextAlign=ContentAlignment.TopRight;
+            var size=c.LabelAt(image.Width+" × "+image.Height+" px",294,91,false,162);
+            size.Font=new Font("Consolas",c.Px(14),GraphicsUnit.Pixel);size.TextAlign=ContentAlignment.TopRight;
+            var prompt=c.Field(380,334,"Ask a custom question");
             var send=c.ActionButton("Send",366,380,90,true);
-            var status=c.LabelAt("Esc to dismiss",24,442,false,312,60);
+            var status=c.LabelAt("Esc to dismiss",24,441,false,312,57);
             var retake=c.ActionButton("Retake",349,437,107,false);
             var copy=c.ActionButton("Copy answer",24,437,148,true);copy.Visible=false;
-            var answer=c.Add(new TextBox {Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical},24,97,432,320);
+            var answer=c.Add(new TextBox {Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical},24,121,432,295);
             answer.Visible=false;
             string[] labels={"Explain","Read text","Translate","Debug"};
             string[] questions={"Explain what’s in this screenshot.",
@@ -213,7 +236,7 @@ class Glance : Form {
                     if(cancel.IsCancellationRequested)return;
                     status.Visible=false;answer.Text=text;answer.Visible=true;answer.BringToFront();answer.Focus();
                     foreach(var shortcut in shortcuts)shortcut.Visible=false;
-                    prompt.Parent.Visible=preview.Visible=send.Visible=size.Visible=caption.Visible=false;
+                    prompt.Parent.Visible=preview.Visible=send.Visible=size.Visible=hint.Visible=caption.Visible=false;
                     copy.Visible=true;c.AcceptButton=null;
                     target.Text=action+"   /   "+target.Text;
                 } catch(OperationCanceledException){if(!c.IsDisposed)status.Text="Request timed out.";}
@@ -229,7 +252,7 @@ class Glance : Form {
             };
             for(int i=0;i<4;i++){
                 int index=i;
-                shortcuts[i]=c.ActionButton(labels[i],24+110*i,287,102,false,i);
+                shortcuts[i]=c.ActionButton(labels[i],24+110*i,292,102,false,i);
                 shortcuts[i].Click+=(s,e)=>submit(questions[index],labels[index]);
             }
             retake.Click+=(s,e)=>{c.DialogResult=DialogResult.Retry;};
@@ -277,21 +300,21 @@ class Selector : Form {
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.DrawImageUnscaled(frame,0,0);
-        using(var shade=new SolidBrush(Color.FromArgb(120,4,24,39)))g.FillRectangle(shade,ClientRectangle);
+        using(var shade=new SolidBrush(Color.FromArgb(133,8,14,41)))g.FillRectangle(shade,ClientRectangle);
         if(dragging){
             if(region.Width<1 || region.Height<1)return;
             g.DrawImage(frame,region,region,GraphicsUnit.Pixel);
-            using(var pen=new Pen(Card.Mint,2))g.DrawRectangle(pen,region);
+            using(var pen=new Pen(Card.Sky,2))g.DrawRectangle(pen,region);
         } else {
             var area=RectangleToClient(Screen.FromPoint(Cursor.Position).WorkingArea);
             var box=new Rectangle(area.Left+area.Width/2-165,area.Top+32,330,42);
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using(var bg=new SolidBrush(Color.FromArgb(235,10,43,59)))
-            using(var edge=new Pen(Card.Mint))
+            using(var bg=new SolidBrush(Color.FromArgb(243,17,28,66)))
+            using(var edge=new Pen(Card.Sky))
             using(var shape=Card.Round(box.X,box.Y,box.Width,box.Height,20)){
                 g.FillPath(bg,shape);g.DrawPath(edge,shape);
             }
-            TextRenderer.DrawText(g,"Drag to select    /    Esc to cancel",SystemFonts.MessageBoxFont,box,Card.Mint,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g,"Drag to select    /    Esc to cancel",SystemFonts.MessageBoxFont,box,Card.Sky,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
         }
     }
 }
