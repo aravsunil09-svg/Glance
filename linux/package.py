@@ -18,7 +18,18 @@ def read(name):
 def archive(files):
     buf = BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        directories = set()
         for name, data in files.items():
+            parts = name.split("/")
+            for depth in range(1, len(parts)):
+                folder = "/".join(parts[:depth])
+                if folder in directories or folder == ".":
+                    continue
+                directories.add(folder)
+                entry = tarfile.TarInfo(folder + "/")
+                entry.type = tarfile.DIRTYPE
+                entry.mode = 0o755
+                tar.addfile(entry)
             info = tarfile.TarInfo(name)
             info.mode = 0o755 if name.endswith(("glance", "glance.py")) else 0o644
             info.size = len(data)

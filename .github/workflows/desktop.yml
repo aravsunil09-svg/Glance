@@ -16,7 +16,7 @@ jobs:
           dpkg-deb --info ./glance-overlay_*_all.deb
           sudo apt-get update -qq
           sudo apt-get install -y ./glance-overlay_*_all.deb xvfb xauth
-          xvfb-run -a /usr/bin/python3 linux/smoke.py
+          PYTHONPATH=/usr/lib/glance-overlay xvfb-run -a /usr/bin/python3 -P linux/smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: Glance-Linux
