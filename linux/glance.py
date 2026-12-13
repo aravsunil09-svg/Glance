@@ -16,43 +16,21 @@ import core
 
 PORTAL = "org.freedesktop.portal.Desktop"
 REQUEST = "org.freedesktop.portal.Request"
-CSS = b"""
-window.glass {
-    background: rgba(12,18,47,.96); color: #e4ebff;
-    border: 1px solid #3d4e80; border-radius: 11px;
-}
-window.solid { background-color: #0c122f; border-radius: 0; }
-label { color: inherit; }
-.title { font: bold 22px monospace; color: #f1f5ff; }
-.hint { color: #68d1ff; font: bold 14px monospace; }
-button, entry, textview text, menu, menuitem {
-    background: #19244a; color: #e4ebff; border: none;
-    border-radius: 10px; padding: 9px 12px; box-shadow: none; text-shadow: none;
-}
-button:hover, button:focus, menuitem:hover { background: #273968; box-shadow: none; }
-button.primary { background: #ff9088; color: #0c122f; font-weight: bold; }
-button.primary:hover { background: #ffaf9d; }
-button.dismiss { padding: 0; }
-button:disabled { opacity: 0.5; }
-button.quick { padding: 12px 5px; }
-button.quick image { color: #ff9088; margin: 0 0 6px; }
-button.quick:nth-child(2) image { color: #68d1ff; }
-button.quick:nth-child(3) image { color: #c3aeff; }
-button.quick:nth-child(4) image { color: #6fe1ca; }
-entry:focus { background: #202e57; }
-entry placeholder { color: #a2b3d7; }
-"""
+import themes
+CSS = themes.css(themes.preset("Twilight"))
 
 
-def skyline(widget, cr):
+def skyline(widget, cr, theme):
+    if not theme["Skyline"]:
+        return
+    ink, surface, primary, accent = theme["Colors"][:4]
     import cairo
     import random
     width = widget.get_allocated_width()
     cr.translate((width - 300) / 2, 0)
     sky = cairo.LinearGradient(0, 0, 0, 58)
-    for y, color in [(0, (0.05, 0.08, 0.2)), (0.5, (.10, .26, .49)),
-                     (.77, (.97, .49, .54)), (1, (.18, .19, .38))]:
-        sky.add_color_stop_rgb(y, *color)
+    for y, color in [(0, ink), (.48, themes.mix(ink, accent, .34)), (.78, primary), (1, surface)]:
+        sky.add_color_stop_rgb(y, *themes.rgb(color))
     cr.rectangle(0, 0, 300, 58)
     cr.set_source(sky)
     cr.fill()
@@ -68,8 +46,8 @@ def skyline(widget, cr):
     cr.rectangle(130, 14, 40, 1)
     cr.rectangle(150, 7, 1, 15)
     cr.fill()
-    for rgb, heights in [((.17,.2,.4), [31,18,32,28,42,47,39,24,34,18,35]),
-                         ((.047,.071,.184), [24,31,28,43,47,54,49,37,40,29,22])]:
+    for rgb, heights in [(themes.rgb(themes.mix(surface, primary, .2)), [31,18,32,28,42,47,39,24,34,18,35]),
+                         (themes.rgb(ink), [24,31,28,43,47,54,49,37,40,29,22])]:
         cr.set_source_rgb(*rgb)
         cr.move_to(0, 58)
         for i, y in enumerate(heights):
@@ -78,7 +56,7 @@ def skyline(widget, cr):
         cr.fill()
     shade = cairo.LinearGradient(0, 0, 300, 0)
     for x, alpha in [(0,1),(.2,.88),(.44,0),(.6,0),(1,1)]:
-        shade.add_color_stop_rgba(x,.047,.071,.184,alpha)
+        shade.add_color_stop_rgba(x,*themes.rgb(ink),alpha)
     cr.set_source(shade)
     cr.rectangle(0, 0, 300, 58)
     cr.fill()
@@ -132,6 +110,10 @@ class Glance:
         self.window.connect("destroy", lambda *_: core.closing.set())
         self.window.connect("destroy", lambda *_: Gtk.main_quit())
         self.window.connect("key-press-event", self.keyboard)
+        self.themes = themes.load()
+        self.style = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(screen, self.style, 600)
+        self.apply_theme(self.themes["Slots"][self.themes["Active"]])
         self.connection = None
         self.key = ""
         self.pending = False
@@ -165,7 +147,7 @@ class Glance:
         banner = add(box, Gtk.Overlay())
         sky = Gtk.DrawingArea()
         sky.set_size_request(320, 58)
-        sky.connect("draw", skyline)
+        sky.connect("draw", lambda w, cr: skyline(w, cr, self.theme))
         banner.add(sky)
         header = row()
         header.set_valign(Gtk.Align.CENTER)
@@ -185,6 +167,111 @@ class Glance:
         close.connect("clicked", lambda *_: self.window.destroy())
         close.set_tooltip_text("Close (Esc)")
         return box
+
+    def apply_theme(self, theme):
+        self.theme = theme
+        self.style.load_from_data(themes.css(theme))
+        self.window.queue_draw()
+
+    def edit_themes(self, inspect=None):
+        import copy
+        dialog = Gtk.Dialog(title="Themes", transient_for=self.window, modal=True)
+        dialog.set_keep_above(True)
+        dialog.set_resizable(False)
+        dialog.get_style_context().add_class("glass")
+        screen = dialog.get_screen()
+        if screen.is_composited() and screen.get_rgba_visual():
+            dialog.set_visual(screen.get_rgba_visual())
+        else:
+            dialog.get_style_context().add_class("solid")
+        box = dialog.get_content_area()
+        box.set_spacing(10)
+        box.set_border_width(16)
+        banner = add(box, Gtk.DrawingArea())
+        banner.set_size_request(410, 58)
+        banner.connect("draw", lambda w, cr: skyline(w, cr, self.theme))
+        label(box, "Saved themes")
+        slots = add(box, row())
+        slots.set_homogeneous(True)
+        label(box, "Start from a preset")
+        presets = add(box, row())
+        presets.set_homogeneous(True)
+        grid = add(box, Gtk.Grid(column_spacing=10, row_spacing=9, column_homogeneous=True))
+        options = add(box, row())
+        label(options, "Opacity (%)")
+        opacity = add(options, Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 70, 100, 2), True)
+        opacity.set_digits(0)
+        landscape = add(options, Gtk.CheckButton(label="Skyline"))
+        note = label(box, "Switching slots discards unsaved changes.")
+        bottom = add(box, row())
+        button(bottom, "Cancel", lambda: dialog.response(Gtk.ResponseType.CANCEL))
+        button(bottom, "Save & apply", lambda: dialog.response(Gtk.ResponseType.OK), True)
+        slot = self.themes["Active"]
+        pickers = []
+        draft = {}
+        loading = False
+
+        def update(*args):
+            if loading:
+                return
+            draft["Colors"] = ["#" + "".join(f"{round(v*255):02X}" for v in
+                               (c.red, c.green, c.blue)) for c in [picker.get_rgba() for picker in pickers]]
+            draft["Opacity"] = round(opacity.get_value())
+            draft["Skyline"] = landscape.get_active()
+            self.apply_theme(draft)
+            dialog.queue_draw()
+
+        def show(theme):
+            nonlocal loading, draft
+            loading = True
+            draft = copy.deepcopy(theme)
+            for picker, color in zip(pickers, draft["Colors"]):
+                rgba = Gdk.RGBA()
+                rgba.parse(color)
+                picker.set_rgba(rgba)
+            opacity.set_value(draft["Opacity"])
+            landscape.set_active(draft["Skyline"])
+            for i, item in enumerate(slots.get_children()):
+                ctx = item.get_style_context()
+                if i == slot:
+                    ctx.add_class("primary")
+                else:
+                    ctx.remove_class("primary")
+            loading = False
+            update()
+
+        def select(index):
+            nonlocal slot
+            slot = index
+            show(self.themes["Slots"][index])
+
+        for i in range(3):
+            button(slots, "Slot " + str(i+1), lambda n=i: select(n))
+        for name in themes.PRESETS:
+            button(presets, name, lambda n=name: show(themes.preset(n)))
+        for i, name in enumerate(themes.LABELS):
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            grid.attach(cell, i%3, i//3, 1, 1)
+            label(cell, name)
+            picker = add(cell, Gtk.ColorButton(title=name, use_alpha=False))
+            picker.connect("color-set", update)
+            pickers.append(picker)
+        opacity.connect("value-changed", update)
+        landscape.connect("toggled", update)
+        select(slot)
+        dialog.show_all()
+        if inspect:
+            GLib.idle_add(inspect, dialog)
+        try:
+            while dialog.run() == Gtk.ResponseType.OK:
+                try:
+                    self.themes = themes.save(self.themes, slot, draft)
+                    break
+                except (OSError, ValueError):
+                    note.set_text("Could not write themes.json. Check folder access.")
+        finally:
+            dialog.destroy()
+            self.apply_theme(self.themes["Slots"][self.themes["Active"]])
 
     def settings(self, done):
         box = self.page("Connection")
@@ -280,6 +367,7 @@ class Glance:
 
         footer = add(box, row())
         button(footer, "Capture shortcut", rebind)
+        button(footer, "Themes", self.edit_themes)
         button(footer, "Save and continue", save, True)
         self.window.show_all()
 
@@ -361,9 +449,9 @@ class Glance:
             if start and end:
                 x, y = start
                 cr.rectangle(x, y, end[0] - x, end[1] - y)
-                cr.set_source_rgba(.41, .82, 1, .18)
+                cr.set_source_rgba(*themes.rgb(self.theme["Colors"][3]), .18)
                 cr.fill_preserve()
-                cr.set_source_rgb(.41, .82, 1)
+                cr.set_source_rgb(*themes.rgb(self.theme["Colors"][3]))
                 cr.set_line_width(2)
                 cr.stroke()
 
@@ -487,8 +575,5 @@ class Glance:
 
 if __name__ == "__main__":
     GLib.set_prgname("glance")
-    style = Gtk.CssProvider()
-    style.load_from_data(CSS)
-    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, 600)
     app = Glance()
     Gtk.main()

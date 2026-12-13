@@ -142,6 +142,52 @@ class Tests {
                 }
             }
         }
+        string themeFolder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString());
+        Provider.FileName=Path.Combine(themeFolder,"connection.dat");
+        string themePath=Path.Combine(themeFolder,"themes.json");
+        ThemeBook.Load();
+        try{
+            Check(ThemeBook.Saved.Active==0 && Card.Ink.R==12,"Twilight default");
+            using(var editor=new ThemeEditor()){
+                editor.TopMost=false;editor.Location=new Point(-20000,-20000);
+                editor.Show();
+                FindButton(editor,"Slot 2").PerformClick();
+                FindButton(editor,"Bloom").PerformClick();
+                FindButton(editor,"+").PerformClick();
+                Check(Card.Ink.R==37 && ThemeBook.Current.Opacity==98,"live theme preview");
+                if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
+                    using(var b=new Bitmap(editor.Width,editor.Height)){
+                        editor.DrawToBitmap(b,editor.ClientRectangle);
+                        b.Save("themes.png",System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+                FindButton(editor,"Cancel").PerformClick();
+                Check(Card.Ink.R==12 && !File.Exists(themePath),"cancel restores active palette");
+            }
+            using(var editor=new ThemeEditor()){
+                editor.TopMost=false;editor.Location=new Point(-20000,-20000);
+                editor.Shown+=(s,e)=>{
+                    FindButton(editor,"Slot 3").PerformClick();
+                    FindButton(editor,"Paper").PerformClick();
+                    FindButton(editor,"Skyline   Off").PerformClick();
+                    FindButton(editor,"Save & apply").PerformClick();
+                };
+                editor.ShowDialog();
+            }
+            ThemeBook.Load();
+            Check(ThemeBook.Saved.Active==2 && ThemeBook.Current.Skyline && Palette.TextOn(Card.Ink).R<20,
+                  "theme editor persists light mode and skyline");
+            ThemeBook.Apply(1,Palette.Preset(1));
+            ThemeBook.Load();
+            Check(ThemeBook.Saved.Active==1 && ThemeBook.Saved.Slots[2].Skyline,"theme slots are independent");
+            File.WriteAllText(themePath,"{} invalid");
+            ThemeBook.Load();
+            Check(ThemeBook.Saved.Active==0 && Card.Ink.R==12,"recover from malformed theme data");
+        }finally{
+            File.Delete(themePath);
+            if(Directory.Exists(themeFolder))Directory.Delete(themeFolder);
+            ThemeBook.Load();
+        }
         using(var app=new Glance(plan))
         using(var crop=new Bitmap(530,185)){
             using(var g=Graphics.FromImage(crop)){

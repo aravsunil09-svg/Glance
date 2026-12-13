@@ -8,7 +8,7 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 OUT.mkdir(parents=True, exist_ok=True)
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 
 
 def read(name):
@@ -57,6 +57,7 @@ Description: Ask a vision model about a selected screen region
 files = {
     "./usr/bin/glance": b'#!/bin/sh\nexec /usr/bin/python3 -E -s /usr/lib/glance-overlay/glance.py "$@"\n',
     "./usr/lib/glance-overlay/glance.py": read("glance.py"),
+    "./usr/lib/glance-overlay/themes.py": read("themes.py"),
     "./usr/lib/glance-overlay/core.py": read("core.py"),
     "./usr/share/applications/glance.desktop": read("glance.desktop"),
     "./usr/share/icons/hicolor/scalable/apps/glance.svg": read("glance.svg"),
@@ -66,6 +67,6 @@ deb = b"!<arch>\n" + member("debian-binary", b"2.0\n")
 deb += member("control.tar.gz", archive({"./control": control.encode()}))
 deb += member("data.tar.gz", archive(files))
 (OUT / f"glance-overlay_{VERSION}_all.deb").write_bytes(deb)
-portable = {"glance/" + k: read(k) for k in ("glance.py", "core.py", "glance.svg", "test_core.py")}
+portable = {"glance/" + k: read(k) for k in ("glance.py", "core.py", "themes.py", "glance.svg", "test_core.py")}
 portable["glance/README.md"] = read("../README.md")
 (OUT / f"Glance-{VERSION}-linux.tar.gz").write_bytes(archive(portable))

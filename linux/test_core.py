@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 import core
+import themes
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -73,6 +74,24 @@ else:
                 self.assertEqual(core.ask(*args), "mock reply")
                 tmp = (core.CONFIG.parent / "codex/workdir").read_text()
                 self.assertFalse(Path(tmp).exists())
+
+    def test_theme_storage(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "settings"):
+            book = themes.load()
+            self.assertEqual(book["Slots"][0], themes.preset("Twilight"))
+            draft = themes.preset("Paper")
+            draft["Colors"][2] = "#ff3366"
+            draft["Opacity"] = 82
+            saved = themes.save(book, 2, draft)
+            self.assertEqual(themes.load(), saved)
+            self.assertNotEqual(saved, book)
+            self.assertEqual(themes.text_on(draft["Colors"][0]), "#0A0D18")
+            draft["Colors"][0] = "invalid"
+            with self.assertRaises(ValueError):
+                themes.save(book, 2, draft)
+            self.assertEqual(themes.load(), saved)
+            (Path(d) / "themes.json").write_text("invalid")
+            self.assertEqual(themes.load(), book)
 
     def test_geometry(self):
         self.assertEqual(core.crop_bounds((60, 42), (-1, 2), 200, 80, 100, 40), (0, 4, 120, 76))

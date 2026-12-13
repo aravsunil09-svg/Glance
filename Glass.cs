@@ -16,7 +16,7 @@ class NightMenu : ContextMenuStrip {
             using(var p=new Pen(Card.Surface))e.Graphics.DrawRectangle(p,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
-            e.TextColor=e.Item.Selected?Card.Sky:Color.White;
+            e.TextColor=e.Item.Selected?Palette.Visible(Card.Sky,Card.Surface):Palette.TextOn(Card.Ink);
             base.OnRenderItemText(e);
         }
     }
@@ -25,6 +25,7 @@ class NightMenu : ContextMenuStrip {
 
 class GlassButton : Button {
     internal bool Primary;
+    internal Color Swatch=Color.Empty;
     internal int Symbol=-1;
     bool over,pressed;
     public GlassButton(){
@@ -43,13 +44,17 @@ class GlassButton : Button {
         g.SmoothingMode=SmoothingMode.AntiAlias;
         bool glow=Enabled&&(over||Focused && ShowFocusCues);
         bool light=Primary&&Enabled;
-        Color fill=light?(glow?Color.FromArgb(255,175,157):Card.Coral):
-            (glow?Color.FromArgb(39,57,104):Card.Surface);
-        if(pressed && Enabled)fill=light?Color.FromArgb(238,118,121):Color.FromArgb(47,67,121);
+        Color fill=Swatch.IsEmpty?(light?Card.Coral:Card.Surface):Swatch;
+        if(glow || pressed)fill=Palette.Mix(fill,Palette.TextOn(fill),pressed?.20:.09);
         var host=Parent as Card;
         if(host!=null)host.PaintFace(g,this,fill);
         else g.Clear(fill);
-        Color fg=Enabled?(light?Card.Ink:Color.FromArgb(228,235,255)):Card.Muted;
+        if(fill.ToArgb()==Card.Ink.ToArgb()){
+            using(var pen=new Pen(Color.FromArgb(72,Palette.TextOn(fill))))
+            using(var path=Card.Round(1,1,Width-3,Height-3,host==null?9:host.Px(9)))g.DrawPath(pen,path);
+        }
+        Color fg=Palette.TextOn(fill);
+        if(!Enabled)fg=Palette.Mix(fg,fill,.4);
         var area=ClientRectangle;
         if(Symbol==-4){
             // Both strokes share the exact pixel center, independent of font metrics.
@@ -62,7 +67,7 @@ class GlassButton : Button {
             return;
         }
         if(Symbol==-3){
-            using(var p=new Pen(Card.Sky,1.6f)){
+            using(var p=new Pen(Palette.Visible(Card.Sky,fill),1.6f)){
                 int x=Width-(int)(Font.Size*1.4f), y=Height/2, d=(int)(Font.Size*.33f);
                 g.DrawLines(p,new Point[]{new Point(x-d,y-2),new Point(x,y+2),new Point(x+d,y-2)});
             }
@@ -89,7 +94,7 @@ class GlassButton : Button {
             var state=g.Save();
             g.TranslateTransform(Width*.5f,Height*.33f);
             g.ScaleTransform(Font.Size/15,Font.Size/15);
-            Icon(g,Symbol,Enabled?Card.Accents[Symbol]:Card.Muted);
+            Icon(g,Symbol,Enabled?Palette.Visible(Card.Accents[Symbol],fill):fg);
             g.Restore(state);
             area.Y=Height/2;area.Height=Height*2/5;
         }
@@ -126,7 +131,7 @@ class QuestionField : TextBox {
         base.WndProc(ref m);
         if((m.Msg==0xF || m.Msg==0x318) && TextLength==0 && Hint!=null && IsHandleCreated){
             using(var g=m.Msg==0x318 && m.WParam!=IntPtr.Zero?Graphics.FromHdc(m.WParam):CreateGraphics()){
-                TextRenderer.DrawText(g,Hint,Font,ClientRectangle,Card.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+                TextRenderer.DrawText(g,Hint,Font,ClientRectangle,Palette.Mix(Palette.TextOn(BackColor),BackColor,.28),TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
             }
         }
     }
@@ -134,9 +139,30 @@ class QuestionField : TextBox {
 }
 
 class Card : Form {
-    public static readonly Color Sky=Color.FromArgb(104,209,255),Ink=Color.FromArgb(12,18,47),
-        Coral=Color.FromArgb(255,144,136),Muted=Color.FromArgb(162,179,215),Surface=Color.FromArgb(25,36,74);
-    public static readonly Color[] Accents={Coral,Sky,Color.FromArgb(195,174,255),Color.FromArgb(111,225,202)};
+    public static Color Ink {get{return ThemeBook.Current[0];}}
+    public static Color Surface {get{return ThemeBook.Current[1];}}
+    public static Color Coral {get{return ThemeBook.Current[2];}}
+    public static Color Sky {get{return ThemeBook.Current[3];}}
+    public static Color Muted {get{return Palette.Mix(Palette.TextOn(Ink),Ink,.29);}}
+    public static Color FocusFill {get{return Palette.Mix(Surface,Palette.TextOn(Surface),.055);}}
+    public static Color[] Accents {get{return new[]{Coral,Sky,ThemeBook.Current[4],ThemeBook.Current[5]};}}
+    public void RefreshTheme(){
+        if(backdrop!=null){backdrop.Dispose();backdrop=null;}
+        BackColor=Ink;Opacity=ThemeBook.Current.Opacity/100.0;
+        foreach(Control child in Controls){
+            if(child is Label){
+                child.ForeColor=child.Tag as string=="accent"?Palette.Visible(Sky,Ink):
+                    child.Tag as string=="heading"?Palette.TextOn(Ink):Muted;
+            }else if(child is Panel || child is TextBox || child is GlassButton){
+                child.BackColor=Surface;child.ForeColor=Palette.TextOn(Surface);
+                foreach(Control field in child.Controls){
+                    field.BackColor=field.Focused?FocusFill:Surface;
+                    field.ForeColor=Palette.TextOn(field.BackColor);
+                }
+            }
+        }
+        Invalidate(true);
+    }
     readonly ToolTip tips=new ToolTip();
     readonly float scale;
     public int Px(int n){return Math.Max(1,(int)Math.Round(n*scale));}
@@ -161,7 +187,7 @@ class Card : Form {
         Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
         Font=new Font("Segoe UI",Px(15),FontStyle.Regular,GraphicsUnit.Pixel);
         using(var shape=Round(0,0,Width,Height,Px(11))) Region=new Region(shape);
-        Opacity=.96;
+        Opacity=ThemeBook.Current.Opacity/100.0;
         var heading=LabelAt(title,54,20,true);heading.MouseDown+=DragHeader;
         MouseDown+=DragHeader;
         var close=ActionButton("Close",419,18,38,false,-4);
@@ -181,8 +207,8 @@ class Card : Form {
     void PaintSky(Graphics g){
         using(var brush=new LinearGradientBrush(new Rectangle(0,0,480,76),Ink,Surface,90f)){
             brush.InterpolationColors=new ColorBlend{
-                Colors=new[]{Color.FromArgb(9,17,49),Color.FromArgb(19,58,111),Color.FromArgb(91,90,151),
-                    Color.FromArgb(250,124,135),Color.FromArgb(37,37,81)},
+                Colors=new[]{Ink,Palette.Mix(Ink,Sky,.34),Palette.Mix(Sky,Coral,.52),
+                    Coral,Surface},
                 Positions=new[]{0f,.44f,.65f,.83f,1f}};
             g.FillRectangle(brush,0,0,480,76);
         }
@@ -197,11 +223,11 @@ class Card : Form {
             glow.AddEllipse(169,18,172,86);
             using(var b=new PathGradientBrush(glow)){
                 b.CenterColor=Color.FromArgb(244,255,191,153);
-                b.SurroundColors=new[]{Color.FromArgb(0,253,78,110)};
+                b.SurroundColors=new[]{Color.FromArgb(0,Coral)};
                 g.FillPath(b,glow);
             }
         }
-        using(var haze=new SolidBrush(Color.FromArgb(92,255,134,142)))g.FillEllipse(haze,219,54,70,5);
+        using(var haze=new SolidBrush(Color.FromArgb(92,Coral)))g.FillEllipse(haze,219,54,70,5);
         using(var sun=new SolidBrush(Color.FromArgb(255,237,204)))g.FillEllipse(sun,246,51,18,18);
         using(var haze=new Pen(Color.FromArgb(102,251,186,181),.7f)){
             g.DrawLine(haze,188,54,235,54);g.DrawLine(haze,257,49,279,49);
@@ -211,8 +237,8 @@ class Card : Form {
             g.DrawLine(glint,231,21,277,21);g.DrawLine(glint,256,22,293,30);g.DrawLine(glint,254,13,254,30);
             g.FillEllipse(Brushes.White,252.5f,19.5f,3,3);
         }
-        Ridge(g,Color.FromArgb(75,65,111),new[]{0,37,135,47,161,42,191,56,211,52,235,61,263,65,294,53,309,55,366,29,480,53});
-        Ridge(g,Color.FromArgb(35,40,83),new[]{0,51,125,26,161,35,187,51,207,53,229,64,260,68,292,60,327,35,338,39,366,24,423,42,480,27});
+        Ridge(g,Palette.Mix(Surface,Coral,.25),new[]{0,37,135,47,161,42,191,56,211,52,235,61,263,65,294,53,309,55,366,29,480,53});
+        Ridge(g,Palette.Mix(Ink,Surface,.85),new[]{0,51,125,26,161,35,187,51,207,53,229,64,260,68,292,60,327,35,338,39,366,24,423,42,480,27});
         Ridge(g,Ink,new[]{0,41,113,33,148,51,171,48,194,60,240,71,271,70,313,56,323,58,367,41,411,51,480,32});
         using(var shade=new LinearGradientBrush(new Rectangle(0,0,480,76),Ink,Ink,0f)){
             shade.InterpolationColors=new ColorBlend{Colors=new[]{Ink,Color.FromArgb(221,Ink),Color.FromArgb(0,Ink),Color.FromArgb(0,Ink),Color.FromArgb(215,Ink),Ink},
@@ -256,14 +282,14 @@ class Card : Form {
                 g.ScaleTransform(scale,scale);
                 var sky=g.Save();
                 g.SetClip(new Rectangle(0,0,480,76));
-                PaintSky(g);
+                if(ThemeBook.Current.Skyline)PaintSky(g);
                 g.Restore(sky);
-                using(var line=new Pen(Color.FromArgb(45,57,98)))g.DrawLine(line,22,76,458,76);
+                using(var line=new Pen(Palette.Mix(Ink,Sky,.22)))g.DrawLine(line,22,76,458,76);
                 g.TranslateTransform(34,37);
-                GlassButton.Icon(g,4,Coral);
+                GlassButton.Icon(g,4,Palette.Visible(Coral,Ink));
                 g.ResetTransform();
                 using(var border=Round(.5f,.5f,Width-1.5f,Height-1.5f,Px(11)))
-                using(var pen=new Pen(Color.FromArgb(61,78,128)))g.DrawPath(pen,border);
+                using(var pen=new Pen(Palette.Mix(Ink,Sky,.35)))g.DrawPath(pen,border);
             }
         }
         target.DrawImageUnscaled(backdrop,-left,-top);
@@ -271,22 +297,22 @@ class Card : Form {
     public T Add<T>(T v,int x,int y,int w,int h) where T:Control {
         if(v is Label)v.BackColor=Color.Transparent;
         else v.BackColor=Surface;
-        v.ForeColor=Color.White;
+        v.ForeColor=Palette.TextOn(Surface);
         Controls.Add(v);v.SetBounds(Px(x),Px(y),Px(w),Px(h));return v;
     }
     public Label LabelAt(string text,int x,int y,bool heading=false,int w=432,int h=26) {
         var l=Add(new Label{Text=text,AutoEllipsis=true,UseMnemonic=false},x,y,heading?222:w,heading?36:h);
-        l.ForeColor=heading?Color.White:Muted;
+        l.Tag=heading?"heading":"label";l.ForeColor=heading?Palette.TextOn(Ink):Muted;
         if(heading)l.Font=new Font("Consolas",Px(23),FontStyle.Bold,GraphicsUnit.Pixel);
         return l;
     }
     public TextBox Field(int y,int width=432,string hint=null) {
         var panel=Add(new Panel(),24,y,width,36);
-        panel.Paint+=(s,e)=>PaintFace(e.Graphics,panel,panel.ContainsFocus?Color.FromArgb(32,46,87):Surface);
-        var field=new QuestionField{Hint=hint,BorderStyle=BorderStyle.None,BackColor=Surface,ForeColor=Color.White,Font=Font};
+        panel.Paint+=(s,e)=>PaintFace(e.Graphics,panel,panel.ContainsFocus?FocusFill:Surface);
+        var field=new QuestionField{Hint=hint,BorderStyle=BorderStyle.None,BackColor=Surface,ForeColor=Palette.TextOn(Surface),Font=Font};
         panel.Controls.Add(field);field.SetBounds(Px(11),(panel.Height-field.PreferredHeight)/2,panel.Width-Px(22),field.PreferredHeight);
         panel.Click+=(s,e)=>field.Focus();
-        field.GotFocus+=(s,e)=>{field.BackColor=Color.FromArgb(32,46,87);panel.Invalidate();};
+        field.GotFocus+=(s,e)=>{field.BackColor=FocusFill;panel.Invalidate();};
         field.LostFocus+=(s,e)=>{field.BackColor=Surface;panel.Invalidate();};
         return field;
     }

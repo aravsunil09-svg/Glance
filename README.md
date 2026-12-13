@@ -2,7 +2,19 @@
 
 Select part of your screen, review the crop, and ask a vision model about it. **Explain, Read text, Translate and Debug send the crop immediately when clicked.** Selecting an area alone sends nothing. For a custom question, type it and press Enter or Send.
 
-The navy overlay is slightly translucent on Windows and on Linux with a compositor. Drag the title to move it. Press Esc to close it.
+The default Twilight overlay is slightly translucent on Windows and on Linux with a compositor. Drag the title to move it. Press Esc to close it.
+
+## Custom themes
+
+Open **Settings → Themes** on Windows, or right-click the tray icon and choose **Themes**. On Linux open **glance --settings** and choose **Themes**.
+
+1. Pick one of the three saved slots. The editor previews the selected slot immediately.
+2. Choose Twilight, Aurora, Bloom or Paper as a starting point, or edit the slot directly.
+3. Click a color to change the background, button surface, primary action or action icons. Send and Explain share a color. Glance automatically adjusts text contrast and substitutes a contrasting icon if needed.
+4. Set opacity between 70% and 100% and toggle the skyline. Linux panel transparency requires a compositor.
+5. Choose **Save & apply** to replace that slot and make it active. Cancel, Escape or closing the editor restores your saved theme. Switching slots discards unsaved changes. Selecting Twilight and saving restores the default look.
+
+Theme settings are separate from provider credentials. To transfer all three slots, quit Glance and copy only **themes.json** between **%LOCALAPPDATA%/Glance/** and **~/.config/glance/** (or **$XDG_CONFIG_HOME/glance/**). Back up the destination file before replacing it. If the file is unreadable, Glance starts in Twilight.
 
 ## Use your ChatGPT plan
 
@@ -36,7 +48,7 @@ Glance uses GTK 3 and Python 3.9+. It runs on demand and exits when dismissed. N
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_0.5.1_all.deb
+    sudo apt install ./glance-overlay_0.6.0_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 

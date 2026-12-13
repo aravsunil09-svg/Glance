@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 import time
 import core
+import themes
 from glance import Glance, Gtk, GdkPixbuf, CSS
 
 style = Gtk.CssProvider()
@@ -26,6 +27,27 @@ with tempfile.TemporaryDirectory() as directory:
     core.CONFIG = Path(directory) / "settings"
     app = Glance()
     assert "Sign in with ChatGPT" in [b.get_label() for b in buttons(app.window) if b.get_visible()]
+    def pick(dialog):
+        try:
+            for name in ("Slot 3", "Bloom"):
+                next(b for b in buttons(dialog) if b.get_label() == name).clicked()
+            return False
+        finally:
+            dialog.response(Gtk.ResponseType.OK)
+
+    def cancel(dialog):
+        try:
+            next(b for b in buttons(dialog) if b.get_label() == "Paper").clicked()
+            return False
+        finally:
+            dialog.response(Gtk.ResponseType.CANCEL)
+
+    app.edit_themes(pick)
+    assert themes.load()["Active"] == 2
+    assert app.theme == themes.preset("Bloom")
+    app.edit_themes(cancel)
+    assert app.theme == themes.preset("Bloom")
+    print("GTK theme preview, saving and cancellation passed")
     app.connection = ["Ollama", *core.PRESETS["Ollama"]]
     image = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 500, 300)
     image.fill(0x73ebbfff)

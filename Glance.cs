@@ -6,12 +6,13 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
+[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
     void UpdateShortcut(){
         string key=hotkey.Id==0?"Shortcut unavailable":CaptureKey.Display(hotkey.Current);
-        capture.Text="Capture    "+key;tray.Text="Glance settings  |  "+key;
+        capture.Text="Capture    "+key;tray.Text="Glance "+Application.ProductVersion+"  |  "+key;
     }
     void Shortcut(){
         if(busy && (active==null || active.Text!="Settings"))return;
@@ -63,10 +64,12 @@ class Glance : Form {
     }
     internal Glance(Provider testProvider){provider=testProvider;}
     public Glance() {
+        ThemeBook.Load();
         ShowInTaskbar=false;
         var menu=new NightMenu();
         capture=menu.Items.Add("Capture",null,(s,e)=>Snip());
         menu.Items.Add("Capture shortcut...",null,(s,e)=>Shortcut());
+        menu.Items.Add("Themes...",null,(s,e)=>EditThemes());
         menu.Items.Add("Settings...",null,(s,e)=>Configure());
         menu.Items.Add("Quit Glance",null,(s,e)=>Application.Exit());
         using(var b=new Bitmap(32,32)) {
@@ -92,6 +95,22 @@ class Glance : Form {
     }
     internal void TrayClick(MouseButtons button,Action<Card> inspect=null){
         if(button==MouseButtons.Left)Configure(inspect);
+    }
+    void EditThemes(Card owner=null){
+        if(busy && owner==null){if(active!=null)active.Activate();return;}
+        var previous=active;
+        bool wasBusy=busy;
+        busy=true;
+        try{
+            using(var editor=new ThemeEditor()){
+                active=editor;
+                editor.ShowDialog(owner);
+            }
+        }finally{
+            active=previous;busy=wasBusy;
+            ThemeBook.Current=ThemeBook.Saved.Slots[ThemeBook.Saved.Active];
+            if(owner!=null)owner.RefreshTheme();
+        }
     }
     void Configure(){Configure(null);}
     void Configure(Action<Card> inspect) {
@@ -121,7 +140,7 @@ class Glance : Form {
             var note=c.LabelAt("Uses the Codex desktop app or CLI. No API key is used.",24,254,false,432,56);
             var keyInfo=c.LabelAt("",24,324,false,432);
             keyInfo.Font=new Font("Consolas",c.Px(14),GraphicsUnit.Pixel);
-            keyInfo.ForeColor=Card.Sky;
+            keyInfo.Tag="accent";keyInfo.ForeColor=Palette.Visible(Card.Sky,Card.Ink);
             Action refreshKey=()=>keyInfo.Text="CAPTURE   /   "+(hotkey.Id!=0?CaptureKey.Display(hotkey.Current):"Unavailable");
             refreshKey();
             using(var lifetime=new CancellationTokenSource()){
@@ -144,7 +163,9 @@ class Glance : Form {
             select(selected);
             if(provider!=null) {url.Text=provider.Url; model.Text=provider.Model; key.Text=provider.Key;}
             url.TextChanged+=(s,e)=>key.Clear();
-            var changeKey=c.ActionButton("Capture shortcut",24,381,203,false);
+            var changeKey=c.ActionButton("Capture shortcut",24,381,168,false);
+            var themes=c.ActionButton("Themes",201,381,117,false);
+            themes.Click+=(s,e)=>EditThemes(c);
             changeKey.Click+=(s,e)=>{Shortcut();refreshKey();};
             var save=c.ActionButton("Save",334,381,122,true);
             login.Click+=async(s,e)=>{
@@ -196,12 +217,12 @@ class Glance : Form {
             var target=c.LabelAt("",24,91,false,280,24);
             Action refresh=()=>target.Text=provider==null?"Choose a connection in Settings":provider.Index==4?ChatPlan.Name:new Uri(provider.Url).Authority+"   /   "+provider.Model;
             refresh();
-            settings.Click+=(s,e)=>{EditConnection();refresh();};
+            settings.Click+=(s,e)=>{EditConnection();c.RefreshTheme();refresh();};
             var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,121,432,130);
             preview.BackColor=Color.FromArgb(7,12,33);
             using(var path=Card.Round(0,0,preview.Width,preview.Height,c.Px(6)))preview.Region=new Region(path);
             var caption=c.LabelAt("QUICK ACTIONS",24,267,false,215);
-            caption.ForeColor=Card.Sky;
+            caption.Tag="accent";caption.ForeColor=Palette.Visible(Card.Sky,Card.Ink);
             caption.Font=new Font("Consolas",c.Px(14),FontStyle.Bold,GraphicsUnit.Pixel);
             var hint=c.LabelAt("Sends immediately",241,265,false,215);
             hint.TextAlign=ContentAlignment.TopRight;
@@ -223,7 +244,7 @@ class Glance : Form {
             bool pending=false;
             Action<string,string> submit=async(question,action)=>{
                 if(pending || answer.Visible)return;
-                if(provider==null){EditConnection();refresh();if(provider==null)return;}
+                if(provider==null){EditConnection();c.RefreshTheme();refresh();if(provider==null)return;}
                 if(String.IsNullOrWhiteSpace(question)){prompt.Focus();return;}
                 pending=true;
                 send.Enabled=settings.Enabled=retake.Enabled=prompt.Enabled=false;
@@ -300,7 +321,7 @@ class Selector : Form {
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.DrawImageUnscaled(frame,0,0);
-        using(var shade=new SolidBrush(Color.FromArgb(133,8,14,41)))g.FillRectangle(shade,ClientRectangle);
+        using(var shade=new SolidBrush(Color.FromArgb(133,Card.Ink)))g.FillRectangle(shade,ClientRectangle);
         if(dragging){
             if(region.Width<1 || region.Height<1)return;
             g.DrawImage(frame,region,region,GraphicsUnit.Pixel);
@@ -309,12 +330,12 @@ class Selector : Form {
             var area=RectangleToClient(Screen.FromPoint(Cursor.Position).WorkingArea);
             var box=new Rectangle(area.Left+area.Width/2-165,area.Top+32,330,42);
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using(var bg=new SolidBrush(Color.FromArgb(243,17,28,66)))
+            using(var bg=new SolidBrush(Color.FromArgb(243,Card.Surface)))
             using(var edge=new Pen(Card.Sky))
             using(var shape=Card.Round(box.X,box.Y,box.Width,box.Height,20)){
                 g.FillPath(bg,shape);g.DrawPath(edge,shape);
             }
-            TextRenderer.DrawText(g,"Drag to select    /    Esc to cancel",SystemFonts.MessageBoxFont,box,Card.Sky,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g,"Drag to select    /    Esc to cancel",SystemFonts.MessageBoxFont,box,Palette.Visible(Card.Sky,Card.Surface),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
         }
     }
 }
