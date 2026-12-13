@@ -2,6 +2,22 @@
 
 Select part of your screen, review the crop, and ask a vision model about it. Choose Explain, Read text, Translate or Debug, or type your own question. Nothing is sent until you choose Send.
 
+## Use your ChatGPT plan
+
+1. Install a recent [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) and check that **codex --version** works. On Windows, Glance looks for codex.exe on PATH and in the standard npm installation. Restart Glance after installation. On Linux, make sure your desktop session can find the CLI on PATH.
+2. Choose **ChatGPT via Codex** in Connection. For an upgrade, right-click the Windows tray icon or use **glance --settings** on Linux. Existing connections are preserved until you save.
+3. Click **Sign in with ChatGPT**, complete the browser sign-in with your eligible account and click **Save**. Glance uses its own Codex session. Your regular CLI sign-in is separate.
+4. Capture, review and send. The answer appears in the overlay. The CLI selects the model. Each question starts a new ephemeral session without this chat's history or memory.
+
+This choice uses [Codex subscription access](https://developers.openai.com/codex/auth/) and its limits. It does not require a platform API key or retry through an API provider. Check your plan's credit settings if you have enabled paid usage beyond included limits. **OpenAI** remains the separately billed API option.
+
+The official CLI handles browser sign-in and credential storage. Glance sets CODEX_HOME to %LOCALAPPDATA%\Glance\codex on Windows or the codex folder next to connection.json on Linux. To disconnect, quit Glance and run the following in PowerShell or a Linux shell, respectively:
+
+    & { $old = $env:CODEX_HOME; try { $env:CODEX_HOME = "$env:LOCALAPPDATA\Glance\codex"; codex logout } finally { $env:CODEX_HOME = $old } }
+    CODEX_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/glance/codex" codex logout
+
+The plan option writes the selected PNG and reply to a temporary directory during the request and removes them on normal completion or cancellation. Abrupt process termination may leave temporary files. The CLI runs read-only with shell, apps and web search disabled. Glance checks the CLI login type before passing it the image and never reads the CLI credential file.
+
 ## Windows
 
 1. Open Glance.exe on Windows 10 (modern builds) or 11 with .NET Framework 4.8. To build from source, run build.cmd first.
@@ -18,7 +34,7 @@ Glance uses GTK 3 and Python 3.9+. It runs on demand and exits when dismissed. N
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_0.2.0_all.deb
+    sudo apt install ./glance-overlay_0.3.0_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, open your desktop keyboard settings, add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 
@@ -45,7 +61,7 @@ Use an image-capable model available to your account. Preset IDs are editable. H
 
 Windows freezes the virtual desktop in memory on demand. Linux capture is described above. Only the crop and question go to the configured endpoint when you send. Glance saves no capture history. Each request is independent. Dismissing a pending request cannot recall data already transmitted. Check the provider's retention policy before sharing sensitive material.
 
-Connection settings are encrypted for the current Windows user with DPAPI in %LOCALAPPDATA%\Glance\connection.dat. Quit Glance and remove this file to forget the connection.
+Windows API connection settings are encrypted for the current Windows user with DPAPI in %LOCALAPPDATA%\Glance\connection.dat. Quit Glance and remove this file to forget the connection.
 
 ## Development
 

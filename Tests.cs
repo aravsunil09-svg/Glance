@@ -9,7 +9,30 @@ using System.Text;
 using System.Windows.Forms;
 class Tests {
     static void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
-    [STAThread] static void Main(){
+    [STAThread] static void Main(string[] args){
+        if(args.Length>0){
+            if(args[0]=="login"){
+                Console.Error.WriteLine("Logged in using ChatGPT");
+                return;
+            }
+            if(args[0]!="exec" || Environment.GetEnvironmentVariable("OPENAI_API_KEY")!=null ||
+               !File.Exists("crop.png") || !Console.In.ReadToEnd().Contains("test question") ||
+               !Array.Exists(args,x=>x=="forced_login_method=chatgpt") ||
+               !Array.Exists(args,x=>x=="read-only")){Environment.ExitCode=1;return;}
+            File.WriteAllText("answer.txt","mock plan reply");
+            return;
+        }
+        Check(!ChatPlan.IsChat("Logged in using API key") && !ChatPlan.IsChat("Not logged in"),"reject non-plan login");
+        var plan=new Provider{Index=4,Url="",Model="Automatic",Key="dummy"};
+        try{plan.Validate();throw new Exception("Plan accepted key");}catch(ArgumentException){Check(true,"reject plan key");}
+        plan.Key="";
+        ChatPlan.Executable=Application.ExecutablePath;
+        ChatPlan.Home=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString());
+        Environment.SetEnvironmentVariable("OPENAI_API_KEY","fake");
+        try{
+            Check(plan.Ask("test question",new byte[]{1,2},CancellationToken.None).GetAwaiter().GetResult()=="mock plan reply","mock Codex image request");
+        }finally{Directory.Delete(ChatPlan.Home);}
+
         Check(Selector.Selection(new Point(45,30),new Point(-4,3),new Rectangle(0,0,100,100))==new Rectangle(0,3,45,27),"reverse drag and clamp");
         var p=new Provider{Index=3,Url="http://example.org",Key="synthetic",Model="test"};
         try{p.Validate();throw new Exception("insecure endpoint accepted");}catch(ArgumentException){Console.WriteLine("PASS reject remote HTTP");}

@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -35,6 +36,43 @@ class Tests(unittest.TestCase):
 
     def ask(self):
         return core.ask(self.config, "dummy-key", "What?", b"test")
+
+    def test_plan_rejects_key(self):
+        with self.assertRaisesRegex(ValueError, "sign-in"):
+            core.ask([core.PLAN, "", "Automatic"], "key", "prompt", b"image")
+
+    @unittest.skipIf(os.name == "nt", "uses a POSIX test executable")
+    def test_plan_login_and_send(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "glance/settings"):
+            exe = Path(d) / "codex"
+            exe.write_text("""#!/usr/bin/python3
+from pathlib import Path
+import os, sys
+home = Path(os.environ["CODEX_HOME"])
+assert "OPENAI_API_KEY" not in os.environ and "CODEX_API_KEY" not in os.environ
+if sys.argv[1:] == ["login", "status"]:
+    print("Logged in using ChatGPT" if (home / "ok").exists() else "Logged in using API key", file=sys.stderr)
+elif sys.argv[1:] == ["login"]:
+    (home / "ok").touch()
+else:
+    assert (home / "ok").exists()
+    assert "forced_login_method=chatgpt" in sys.argv
+    assert sys.argv[sys.argv.index("-i")+1] == "crop.png"
+    assert "read-only" in sys.argv and "--ephemeral" in sys.argv
+    assert Path("crop.png").read_bytes() == b"image"
+    assert "question" in sys.stdin.read()
+    (home / "workdir").write_text(os.getcwd())
+    Path("answer.txt").write_text("mock reply")
+""")
+            exe.chmod(0o700)
+            with patch.dict(os.environ, PATH=d, OPENAI_API_KEY="fake", CODEX_API_KEY="fake"):
+                args = ([core.PLAN, "", "Automatic"], "", "question", b"image")
+                with self.assertRaisesRegex(ValueError, "Sign in"):
+                    core.ask(*args)
+                self.assertIn("Connected", core.plan_request())
+                self.assertEqual(core.ask(*args), "mock reply")
+                tmp = (core.CONFIG.parent / "codex/workdir").read_text()
+                self.assertFalse(Path(tmp).exists())
 
     def test_geometry(self):
         self.assertEqual(core.crop_bounds((60, 42), (-1, 2), 200, 80, 100, 40), (0, 4, 120, 76))

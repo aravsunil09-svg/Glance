@@ -22,6 +22,7 @@ def click(name):
 with tempfile.TemporaryDirectory() as directory:
     core.CONFIG = Path(directory) / "settings"
     app = Glance()
+    assert "Sign in with ChatGPT" in [b.get_label() for b in buttons(app.window) if b.get_visible()]
     app.connection = ["Ollama", *core.PRESETS["Ollama"]]
     image = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 500, 300)
     image.fill(0x73ebbfff)

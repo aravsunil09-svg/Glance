@@ -62,23 +62,40 @@ class Glance : Form {
             c.LabelAt("Provider",24,66);
             var list=c.Add(new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList},24,92,432,30);
             list.Items.AddRange(Provider.Names);
-            c.LabelAt("Chat completions URL",24,137);
+            var urlLabel=c.LabelAt("Chat completions URL",24,137);
             var url=c.Field(163);
-            c.LabelAt("Model ID",24,204);
+            var modelLabel=c.LabelAt("Model ID",24,204);
             var model=c.Field(230);
-            c.LabelAt("API key   /   optional for local models",24,271);
+            var keyLabel=c.LabelAt("API key   /   optional for local models",24,271);
             var key=c.Field(297);
             key.UseSystemPasswordChar=true;
+            var plan=c.LabelAt("Uses your ChatGPT plan's Codex allowance.",24,137);
+            var login=c.ActionButton("Sign in with ChatGPT",24,178,250,true);
+            var help=c.ActionButton("Get Codex CLI",282,178,174,false);
+            help.Click+=(s,e)=>System.Diagnostics.Process.Start("https://developers.openai.com/codex/cli/");
+            var note=c.Add(new Label{Text="Requires the Codex CLI. No API key is used."},24,232,432,100);
+            using(var lifetime=new CancellationTokenSource()){
+            c.FormClosing+=(s,e)=>lifetime.Cancel();
             list.SelectedIndexChanged+=(s,e)=>{
                 int i=list.SelectedIndex;
+                foreach(Control item in new Control[]{urlLabel,url,modelLabel,model,keyLabel,key})item.Visible=i!=4;
+                plan.Visible=login.Visible=note.Visible=help.Visible=i==4;
                 url.ReadOnly=i!=3;
                 url.Text=Provider.Urls[i];model.Text=Provider.Models[i];key.Clear();
             };
-            list.SelectedIndex=provider==null?0:provider.Index;
+            list.SelectedIndex=provider==null?4:provider.Index;
             if(provider!=null) {url.Text=provider.Url; model.Text=provider.Model; key.Text=provider.Key;}
             url.TextChanged+=(s,e)=>key.Clear();
             c.LabelAt("Ctrl + Shift + Space   to capture",24,369);
             var save=c.ActionButton("Save",334,361,122,true);
+            login.Click+=async(s,e)=>{
+                login.Enabled=list.Enabled=save.Enabled=false;
+                note.Text="Complete sign-in in your browser. Waiting up to 3 minutes.";
+                try{var message=await ChatPlan.Request(null,null,lifetime.Token);if(!c.IsDisposed)note.Text=message;}
+                catch(InvalidOperationException ex){if(!c.IsDisposed)note.Text=ex.Message;}
+                catch{if(!c.IsDisposed)note.Text="Sign-in failed or timed out. Check Codex CLI and retry.";}
+                finally{if(!c.IsDisposed)login.Enabled=list.Enabled=save.Enabled=true;}
+            };
             save.Click+=(s,e)=>{
                 var p=new Provider{Index=list.SelectedIndex,Url=url.Text.Trim(),Model=model.Text.Trim(),Key=key.Text.Trim()};
                 try {p.Save();provider=p;c.Close();}
@@ -87,6 +104,7 @@ class Glance : Form {
             };
             c.AcceptButton=save;
             var previous=active;active=c;c.ShowDialog(previous);active=previous;
+            }
         }
     }
     async void Snip() {
@@ -117,7 +135,7 @@ class Glance : Form {
             c.LabelAt("Glance",24,14,true);
             var settings=c.ActionButton("Connection",330,15,126,false);
             var target=c.LabelAt("",24,62);
-            Action refresh=()=>target.Text=provider==null?"Choose a connection before sending":new Uri(provider.Url).Authority+"   /   "+provider.Model;
+            Action refresh=()=>target.Text=provider==null?"Choose a connection before sending":provider.Index==4?ChatPlan.Name+"   /   Plan limits apply":new Uri(provider.Url).Authority+"   /   "+provider.Model;
             refresh();
             settings.Click+=(s,e)=>{EditConnection();refresh();};
             var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,94,432,174);

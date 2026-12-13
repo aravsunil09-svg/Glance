@@ -8,18 +8,22 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 public class Provider {
-    public static readonly string[] Names = {"OpenAI", "OpenRouter", "Ollama (local)", "Custom"};
+    public static readonly string[] Names = {"OpenAI", "OpenRouter", "Ollama (local)", "Custom", ChatPlan.Name};
     public static readonly string[] Urls = {
         "https://api.openai.com/v1/chat/completions",
         "https://openrouter.ai/api/v1/chat/completions",
-        "http://127.0.0.1:11434/v1/chat/completions", ""
+        "http://127.0.0.1:11434/v1/chat/completions", "", ""
     };
-    public static readonly string[] Models = {"gpt-4.1-mini", "openai/gpt-4.1-mini", "llama3.2-vision", ""};
+    public static readonly string[] Models = {"gpt-4.1-mini", "openai/gpt-4.1-mini", "llama3.2-vision", "", "Automatic"};
     public int Index;
     public string Url, Model, Key;
     public static string FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Glance","connection.dat");
     static readonly HttpClient Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) {Timeout=TimeSpan.FromSeconds(120)};
     public void Validate() {
+        if(Index==4){
+            if(Url!="" || Model!=Models[4] || !String.IsNullOrEmpty(Key))throw new ArgumentException("ChatGPT uses Codex sign-in only.");
+            return;
+        }
         Uri u;
         if (!Uri.TryCreate(Url, UriKind.Absolute, out u) || u.UserInfo.Length>0 ||
             !(u.Scheme=="https" || (u.Scheme=="http" && u.IsLoopback)))
@@ -55,6 +59,7 @@ public class Provider {
     public class Message { public string content {get;set;} }
     public async Task<string> Ask(string question,byte[] png,CancellationToken token) {
         Validate();
+        if(Index==4)return await ChatPlan.Request(question,png,token);
         using (var req=new HttpRequestMessage(HttpMethod.Post,Url)) {
             if (!String.IsNullOrEmpty(Key)) req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Key);
             req.Content=new StringContent(Body(question,png),Encoding.UTF8,"application/json");

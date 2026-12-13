@@ -64,6 +64,7 @@ class Glance:
         self.window = Gtk.Window(title="Glance")
         self.window.set_keep_above(True)
         self.window.set_position(Gtk.WindowPosition.CENTER)
+        self.window.connect("destroy", lambda *_: core.closing.set())
         self.window.connect("destroy", lambda *_: Gtk.main_quit())
         self.window.connect("key-press-event", self.keyboard)
         self.connection = None
@@ -74,7 +75,7 @@ class Glance:
             values = json.loads(core.CONFIG.read_text())
             core.validate(*values)
             self.connection = values
-            self.key = core.secret(values[1])
+            self.key = "" if values[0] == core.PLAN else core.secret(values[1])
         except (OSError, ValueError, TypeError, AttributeError):
             pass
         if self.connection and "--settings" not in sys.argv:
@@ -104,17 +105,46 @@ class Glance:
         provider = add(box, Gtk.ComboBoxText())
         for name in core.PRESETS:
             provider.append_text(name)
-        label(box, "Chat completions URL")
-        endpoint = add(box, Gtk.Entry())
-        label(box, "Vision model ID")
-        model = add(box, Gtk.Entry())
-        label(box, "API key  /  optional for local models")
-        key = add(box, Gtk.Entry(visibility=False))
-        remember = add(box, Gtk.CheckButton(label="Remember key in desktop keyring"))
+        fields = add(box, Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8))
+        label(fields, "Chat completions URL")
+        endpoint = add(fields, Gtk.Entry())
+        label(fields, "Vision model ID")
+        model = add(fields, Gtk.Entry())
+        label(fields, "API key  /  optional for local models")
+        key = add(fields, Gtk.Entry(visibility=False))
+        remember = add(fields, Gtk.CheckButton(label="Remember key in desktop keyring"))
+        plan = add(box, Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8))
+        label(plan, "Uses your ChatGPT plan’s Codex allowance. No API key is used.")
+
+        def login():
+            box.set_sensitive(False)
+            note.set_text("Complete sign-in in your browser. Waiting up to 3 minutes.")
+
+            def finish(message):
+                note.set_text(message)
+                box.set_sensitive(True)
+
+            def worker():
+                try:
+                    message = core.plan_request()
+                except (ValueError, OSError) as exc:
+                    message = str(exc)
+                GLib.idle_add(finish, message)
+            threading.Thread(target=worker, daemon=False).start()
+
+        button(plan, "Sign in with ChatGPT", login, True)
+        add(plan, Gtk.LinkButton.new_with_label("https://developers.openai.com/codex/cli/", "Get Codex CLI"))
         note = label(box, "The shortcut starts a new session each time.")
 
         def change(*_):
             name = provider.get_active_text()
+            for section, visible in ((fields, name != core.PLAN), (plan, name == core.PLAN)):
+                section.set_no_show_all(not visible)
+                if visible:
+                    section.show_all()
+                else:
+                    section.hide()
+            note.set_text("Requires the Codex CLI." if name == core.PLAN else "Check the destination before sending.")
             url, model_id = core.PRESETS[name]
             saved = self.connection and self.connection[0] == name
             if saved:
@@ -301,7 +331,7 @@ class Glance:
                     GLib.idle_add(finish, None, str(exc))
                 except Exception:
                     GLib.idle_add(finish, None, "Request failed. Check your connection.")
-            threading.Thread(target=worker, daemon=True).start()
+            threading.Thread(target=worker, daemon=self.connection[0] != core.PLAN).start()
 
         def finish(answer, failure):
             self.pending = False
