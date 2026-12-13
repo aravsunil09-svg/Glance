@@ -56,7 +56,7 @@ Launch **Glance** from the application menu. To use the same shortcut as Windows
 
 Install Python 3, PyGObject, GTK 3 introspection bindings, Pycairo, the GI Cairo bridge and a desktop portal backend. For Debian/Ubuntu:
 
-    sudo apt install python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 xdg-desktop-portal libsecret-tools
+    sudo apt install python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 librsvg2-common xdg-desktop-portal libsecret-tools
 
 Extract the archive and run **/usr/bin/python3 glance/glance.py**. From a Git checkout run **/usr/bin/python3 linux/glance.py**. For the desktop shortcut use the absolute script path with /usr/bin/python3.
 

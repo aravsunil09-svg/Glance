@@ -49,7 +49,7 @@ Architecture: all
 Maintainer: Glance developers <glance@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: python3 (>= 3.9), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, xdg-desktop-portal
+Depends: python3 (>= 3.9), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, librsvg2-common, xdg-desktop-portal
 Recommends: libsecret-tools
 Description: Ask a vision model about a selected screen region
  GTK desktop screenshot assistant for X11 and Wayland.
