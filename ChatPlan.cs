@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,7 +10,36 @@ internal static class ChatPlan {
     internal const string Name="ChatGPT via Codex";
     internal static string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Glance","codex");
     internal static string Executable=null;
-    static string FindCli(){
+    // Resolve the registered app for this Windows user, independent of version and drive.
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    static extern int GetPackagesByPackageFamily(string family, ref uint count,
+        [Out] IntPtr[] names, ref uint length, IntPtr buffer);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    static extern int GetPackagePathByFullName(string name, ref uint length, StringBuilder path);
+
+    internal static string DesktopCli(){
+        const string family="OpenAI.Codex_2p2nqsd0c76g0";
+        const int insufficientBuffer=122;
+        uint count=0,chars=0;
+        if(GetPackagesByPackageFamily(family,ref count,null,ref chars,IntPtr.Zero)!=insufficientBuffer)
+            return null;
+        var names=new IntPtr[count];
+        IntPtr buffer=Marshal.AllocHGlobal(checked((int)chars*2));
+        try{
+            if(GetPackagesByPackageFamily(family,ref count,names,ref chars,buffer)!=0)return null;
+            for(int i=0;i<count;i++){
+                string name=Marshal.PtrToStringUni(names[i]);
+                uint size=0;
+                if(GetPackagePathByFullName(name,ref size,null)!=insufficientBuffer)continue;
+                var path=new StringBuilder((int)size);
+                if(GetPackagePathByFullName(name,ref size,path)!=0)continue;
+                string exe=Path.Combine(path.ToString(),"app","resources","codex.exe");
+                if(File.Exists(exe))return exe;
+            }
+            return null;
+        } finally {Marshal.FreeHGlobal(buffer);}
+    }
+    internal static string FindCli(){
         if(Executable!=null)return Executable;
         foreach(string raw in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){
             string dir=raw.Trim().Trim('"');
@@ -17,6 +47,8 @@ internal static class ChatPlan {
             string file=Path.Combine(dir,"codex.exe");
             if(File.Exists(file))return file;
         }
+        var desktop=DesktopCli();
+        if(desktop!=null)return desktop;
         string npm=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"npm","node_modules","@openai","codex");
         foreach(string arch in new[]{"x64","arm64"}){
             string platform=arch=="x64"?"x86_64":"aarch64";
@@ -25,7 +57,7 @@ internal static class ChatPlan {
                 if(File.Exists(file))return file;
             }
         }
-        throw new InvalidOperationException("Install Codex CLI on PATH and restart Glance.");
+        throw new InvalidOperationException("Could not find Codex. Install or update Codex, then restart Glance.");
     }
     internal static bool IsChat(string status){
         foreach(string line in status.Split('\n'))

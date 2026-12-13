@@ -22,6 +22,20 @@ class Tests {
             File.WriteAllText("answer.txt","mock plan reply");
             return;
         }
+        var oldPath=Environment.GetEnvironmentVariable("PATH");
+        try{
+            Environment.SetEnvironmentVariable("PATH",Environment.SystemDirectory);
+            string desktop=ChatPlan.DesktopCli();
+            if(desktop!=null){
+                Check(ChatPlan.FindCli()==desktop,"discover desktop Codex without PATH");
+                using(var cli=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(desktop,"--version"){
+                    UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true})){
+                    var version=cli.StandardOutput.ReadToEnd().Trim();
+                    cli.WaitForExit();
+                    Check(cli.ExitCode==0 && version.StartsWith("codex-cli "),version);
+                }
+            }else Console.WriteLine("No registered desktop package. Skipping desktop CLI launch.");
+        }finally{Environment.SetEnvironmentVariable("PATH",oldPath);}
         Check(!ChatPlan.IsChat("Logged in using API key") && !ChatPlan.IsChat("Not logged in"),"reject non-plan login");
         var plan=new Provider{Index=4,Url="",Model="Automatic",Key="dummy"};
         try{plan.Validate();throw new Exception("Plan accepted key");}catch(ArgumentException){Check(true,"reject plan key");}

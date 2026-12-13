@@ -4,7 +4,7 @@ Select part of your screen, review the crop, and ask a vision model about it. Ch
 
 ## Use your ChatGPT plan
 
-1. Install a recent [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) and check that **codex --version** works. On Windows, Glance looks for codex.exe on PATH and in the standard npm installation. Restart Glance after installation. On Linux, make sure your desktop session can find the CLI on PATH.
+1. On Windows, Glance can use the CLI bundled with the installed Codex desktop app. No npm installation is required. Glance checks PATH, the Windows app package, then the standard npm directory. On Linux or without the desktop app, install a recent [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) and make sure your desktop session can find it on PATH. Restart Glance after installation.
 2. Choose **ChatGPT via Codex** in Connection. For an upgrade, right-click the Windows tray icon or use **glance --settings** on Linux. Existing connections are preserved until you save.
 3. Click **Sign in with ChatGPT**, complete the browser sign-in with your eligible account and click **Save**. Glance uses its own Codex session. Your regular CLI sign-in is separate.
 4. Capture, review and send. The answer appears in the overlay. The CLI selects the model. Each question starts a new ephemeral session without this chat's history or memory.
@@ -34,7 +34,7 @@ Glance uses GTK 3 and Python 3.9+. It runs on demand and exits when dismissed. N
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_0.3.0_all.deb
+    sudo apt install ./glance-overlay_0.3.1_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, open your desktop keyboard settings, add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 
