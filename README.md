@@ -36,7 +36,7 @@ Glance uses GTK 3 and Python 3.9+. It runs on demand and exits when dismissed. N
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_0.5.0_all.deb
+    sudo apt install ./glance-overlay_0.5.1_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 

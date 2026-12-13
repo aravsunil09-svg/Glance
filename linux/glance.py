@@ -27,18 +27,19 @@ label { color: inherit; }
 .hint { color: #68d1ff; font: bold 14px monospace; }
 button, entry, textview text, menu, menuitem {
     background: #19244a; color: #e4ebff; border: none;
-    border-radius: 6px; padding: 9px 12px; box-shadow: none; text-shadow: none;
+    border-radius: 10px; padding: 9px 12px; box-shadow: none; text-shadow: none;
 }
-button:hover, button:focus, menuitem:hover { background: #273968; box-shadow: inset 0 -2px #68d1ff; }
+button:hover, button:focus, menuitem:hover { background: #273968; box-shadow: none; }
 button.primary { background: #ff9088; color: #0c122f; font-weight: bold; }
 button.primary:hover { background: #ffaf9d; }
+button.dismiss { padding: 0; }
 button:disabled { opacity: 0.5; }
 button.quick { padding: 12px 5px; }
 button.quick image { color: #ff9088; margin: 0 0 6px; }
 button.quick:nth-child(2) image { color: #68d1ff; }
 button.quick:nth-child(3) image { color: #c3aeff; }
 button.quick:nth-child(4) image { color: #6fe1ca; }
-entry:focus { box-shadow: inset 0 -1px #68d1ff; }
+entry:focus { background: #202e57; }
 entry placeholder { color: #a2b3d7; }
 """
 
@@ -176,7 +177,12 @@ class Glance:
         handle.add(heading)
         add(heading, Gtk.Image.new_from_icon_name("view-fullscreen-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
         label(heading, title, True)
-        close = button(header, "×", self.window.destroy)
+        close = add(header, Gtk.Button())
+        close.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON))
+        close.set_size_request(38, 38)
+        close.get_style_context().add_class("dismiss")
+        close.get_accessible().set_name("Close")
+        close.connect("clicked", lambda *_: self.window.destroy())
         close.set_tooltip_text("Close (Esc)")
         return box
 

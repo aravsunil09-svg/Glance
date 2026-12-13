@@ -31,39 +31,36 @@ class GlassButton : Button {
         FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;Cursor=Cursors.Hand;
         BackColor=Card.Surface;FlatAppearance.MouseOverBackColor=Card.Surface;
         FlatAppearance.MouseDownBackColor=Card.Surface;
-        SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);
+        SetStyle(ControlStyles.UserPaint|ControlStyles.Opaque|ControlStyles.AllPaintingInWmPaint|
+            ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer,true);
     }
     protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);over=true;Invalidate();}
     protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);over=pressed=false;Invalidate();}
     protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);pressed=true;Invalidate();}
     protected override void OnMouseUp(MouseEventArgs e){pressed=false;Invalidate();base.OnMouseUp(e);}
-    protected override void OnSizeChanged(EventArgs e){
-        base.OnSizeChanged(e);
-        if(Width<4 || Height<4)return;
-        // Clip the native child window too. A transparent Button buffer can otherwise
-        // expose black pixels outside the path when the form is layered on Windows.
-        using(var clip=Card.Round(0,0,Width,Height,Math.Max(3,Font.Size*.4f)))
-            Region=new Region(clip);
-    }
-    protected override void OnPaintBackground(PaintEventArgs e){
-        e.Graphics.Clear(Card.Ink);
-    }
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         bool glow=Enabled&&(over||Focused && ShowFocusCues);
         bool light=Primary&&Enabled;
-        Color accent=Symbol<0?Card.Sky:Card.Accents[Symbol];
         Color fill=light?(glow?Color.FromArgb(255,175,157):Card.Coral):
             (glow?Color.FromArgb(39,57,104):Card.Surface);
         if(pressed && Enabled)fill=light?Color.FromArgb(238,118,121):Color.FromArgb(47,67,121);
-        using(var bg=new SolidBrush(fill))
-        using(var face=Card.Round(0,0,Width,Height,Math.Max(3,Font.Size*.4f)))g.FillPath(bg,face);
-        if(glow && !light){
-            using(var b=new SolidBrush(accent))g.FillRectangle(b,0,Height-3,Width,3);
-        }
+        var host=Parent as Card;
+        if(host!=null)host.PaintFace(g,this,fill);
+        else g.Clear(fill);
         Color fg=Enabled?(light?Card.Ink:Color.FromArgb(228,235,255)):Card.Muted;
         var area=ClientRectangle;
+        if(Symbol==-4){
+            // Both strokes share the exact pixel center, independent of font metrics.
+            float x=(Width-1)*.5f,y=(Height-1)*.5f,unit=Math.Min(Width,Height)/38f;
+            float d=5*unit;
+            using(var pen=new Pen(fg,1.8f*unit){StartCap=LineCap.Round,EndCap=LineCap.Round}){
+                g.DrawLine(pen,x-d,y-d,x+d,y+d);
+                g.DrawLine(pen,x-d,y+d,x+d,y-d);
+            }
+            return;
+        }
         if(Symbol==-3){
             using(var p=new Pen(Card.Sky,1.6f)){
                 int x=Width-(int)(Font.Size*1.4f), y=Height/2, d=(int)(Font.Size*.33f);
@@ -92,7 +89,7 @@ class GlassButton : Button {
             var state=g.Save();
             g.TranslateTransform(Width*.5f,Height*.33f);
             g.ScaleTransform(Font.Size/15,Font.Size/15);
-            Icon(g,Symbol,Enabled?accent:Card.Muted);
+            Icon(g,Symbol,Enabled?Card.Accents[Symbol]:Card.Muted);
             g.Restore(state);
             area.Y=Height/2;area.Height=Height*2/5;
         }
@@ -153,13 +150,13 @@ class Card : Form {
         path.AddArc(x+w-d,y+h-d,d,d,0,90);path.AddArc(x,y+h-d,d,d,90,90);
         path.CloseFigure();return path;
     }
-    public Card(string title,int height) {
+    public Card(string title,int height,float? renderScale=null) {
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         Text=title;TopMost=true;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
         FormBorderStyle=FormBorderStyle.None;DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None;BackColor=Ink;ForeColor=Color.White;
         Location=area.Location;
-        using(var g=CreateGraphics())scale=Math.Min(g.DpiX/96f,Math.Min((area.Height-35f)/height,(area.Width-20f)/480));
+        using(var g=CreateGraphics())scale=renderScale??Math.Min(g.DpiX/96f,Math.Min((area.Height-35f)/height,(area.Width-20f)/480));
         ClientSize=new Size(Px(480),Px(height));
         Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
         Font=new Font("Segoe UI",Px(15),FontStyle.Regular,GraphicsUnit.Pixel);
@@ -167,8 +164,8 @@ class Card : Form {
         Opacity=.96;
         var heading=LabelAt(title,54,20,true);heading.MouseDown+=DragHeader;
         MouseDown+=DragHeader;
-        var close=ActionButton("×",419,18,38,false);
-        close.AccessibleName="Close";close.Font=new Font(Font.FontFamily,Px(21),GraphicsUnit.Pixel);
+        var close=ActionButton("Close",419,18,38,false,-4);
+        close.AccessibleName="Close";tips.SetToolTip(close,"Close (Esc)");
         close.Click+=(s,e)=>Close();
     }
     void DragHeader(object sender,MouseEventArgs e){
@@ -236,7 +233,21 @@ class Card : Form {
         base.Dispose(disposing);
     }
     protected override void OnPaintBackground(PaintEventArgs e){
-        if(scale<=0 || Width<2 || Height<2){e.Graphics.Clear(Ink);return;}
+        PaintBackdrop(e.Graphics,0,0);
+    }
+    // Paint each rectangular child on its actual slice of the cached background.
+    // A native Region would quantize the curved edges to whole pixels.
+    internal void PaintFace(Graphics g,Control child,Color fill){
+        PaintBackdrop(g,child.Left,child.Top);
+        var state=g.Save();
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.Half;
+        using(var bg=new SolidBrush(fill))
+        using(var face=Round(0,0,child.Width,child.Height,Px(10)))g.FillPath(bg,face);
+        g.Restore(state);
+    }
+    internal void PaintBackdrop(Graphics target,int left,int top){
+        if(scale<=0 || Width<2 || Height<2){target.Clear(Ink);return;}
         if(backdrop==null){
             backdrop=new Bitmap(Width,Height);
             using(var g=Graphics.FromImage(backdrop)){
@@ -255,7 +266,7 @@ class Card : Form {
                 using(var pen=new Pen(Color.FromArgb(61,78,128)))g.DrawPath(pen,border);
             }
         }
-        e.Graphics.DrawImageUnscaled(backdrop,0,0);
+        target.DrawImageUnscaled(backdrop,-left,-top);
     }
     public T Add<T>(T v,int x,int y,int w,int h) where T:Control {
         if(v is Label)v.BackColor=Color.Transparent;
@@ -271,20 +282,12 @@ class Card : Form {
     }
     public TextBox Field(int y,int width=432,string hint=null) {
         var panel=Add(new Panel(),24,y,width,36);
-        using(var p=Round(0,0,panel.Width,panel.Height,Px(6)))panel.Region=new Region(p);
+        panel.Paint+=(s,e)=>PaintFace(e.Graphics,panel,panel.ContainsFocus?Color.FromArgb(32,46,87):Surface);
         var field=new QuestionField{Hint=hint,BorderStyle=BorderStyle.None,BackColor=Surface,ForeColor=Color.White,Font=Font};
         panel.Controls.Add(field);field.SetBounds(Px(11),(panel.Height-field.PreferredHeight)/2,panel.Width-Px(22),field.PreferredHeight);
         panel.Click+=(s,e)=>field.Focus();
-        if(hint!=null){
-            field.GotFocus+=(s,e)=>panel.Invalidate();
-            field.LostFocus+=(s,e)=>panel.Invalidate();
-            panel.Paint+=(s,e)=>{
-                if(!field.Focused)return;
-                e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-                using(var pen=new Pen(Color.FromArgb(180,104,209,255)))
-                using(var shape=Round(1,1,panel.Width-3,panel.Height-3,Px(6)))e.Graphics.DrawPath(pen,shape);
-            };
-        }
+        field.GotFocus+=(s,e)=>{field.BackColor=Color.FromArgb(32,46,87);panel.Invalidate();};
+        field.LostFocus+=(s,e)=>{field.BackColor=Surface;panel.Invalidate();};
         return field;
     }
     public GlassButton ActionButton(string text,int x,int y,int w,bool primary,int icon=-1) {

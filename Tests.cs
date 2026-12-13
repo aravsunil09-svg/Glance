@@ -13,6 +13,34 @@ class Tests {
         foreach(Control item in form.Controls)if(item is Button && item.Text==label)return (Button)item;
         throw new Exception("Missing "+label);
     }
+    class HoverButton : GlassButton {
+        internal void Hover(){OnMouseEnter(EventArgs.Empty);}
+    }
+    static void CheckButtons(Card card){
+        foreach(Control item in card.Controls){
+            var button=item as GlassButton;
+            if(button==null || !button.Visible)continue;
+            int w=button.Width,h=button.Height;
+            using(var b=new Bitmap(w,h))
+            using(var background=new Bitmap(w,h)){
+                using(var g=Graphics.FromImage(background))card.PaintBackdrop(g,button.Left,button.Top);
+                button.DrawToBitmap(b,button.ClientRectangle);
+                foreach(int x in new[]{0,w-1})foreach(int y in new[]{0,h-1})
+                    if(b.GetPixel(x,y)!=background.GetPixel(x,y))throw new Exception("Corner mismatch on "+button.Text);
+                if(button.Symbol==-4){
+                    int left=w,top=h,right=0,bottom=0;
+                    for(int x=0;x<w;x++)for(int y=0;y<h;y++)
+                        if(b.GetPixel(x,y).R>145){
+                            left=Math.Min(left,x);right=Math.Max(right,x);
+                            top=Math.Min(top,y);bottom=Math.Max(bottom,y);
+                        }
+                    if(right<=left || bottom<=top || Math.Abs(left+right-w+1)>1 || Math.Abs(top+bottom-h+1)>1)
+                        throw new Exception("Close glyph is off-center");
+                }
+            }
+        }
+        Check(true,card.Text+" button corners match backdrop and close icon is centered");
+    }
     [STAThread] static void Main(string[] args){
         if(args.Length>0){
             if(args[0]=="login"){
@@ -130,6 +158,7 @@ class Tests {
                 card.TopMost=false;
                 card.Location=new Point(-20000,-20000);
                 card.Shown+=(s,e)=>{
+                    CheckButtons(card);
                     settings=card.Text=="Settings" && FindButton(card,"Capture shortcut").Visible;
                     if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
                         using(var b=new Bitmap(card.Width,card.Height)){
@@ -153,10 +182,7 @@ class Tests {
                         var start=DateTime.UtcNow;
                         card.Shown+=(s,e)=>{
                             var btn=FindButton(card,name);
-                            foreach(Control child in card.Controls){
-                                if(child is GlassButton && (child.Region==null || child.Region.IsVisible(0,0) ||
-                                    child.BackColor.A!=255))throw new Exception("Unclipped button "+child.Text);
-                            }
+                            if(name=="Explain")CheckButtons(card);
                             if(name=="Explain" && Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
                                 using(var b=new Bitmap(card.Width,card.Height)){
                                     card.DrawToBitmap(b,card.ClientRectangle);
@@ -178,6 +204,27 @@ class Tests {
                 Check(done && File.ReadAllText(tally)=="x","one overlay request "+name);
                 Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",null);
                 File.Delete(tally);
+            }
+        }
+        foreach(float scale in new[]{1f,1.25f,1.5f,1.75f,2f}){
+            using(var test=new Card("Scale",286,scale)){
+                test.TopMost=false;
+                test.Opacity=0;
+                test.Location=new Point(-20000,-20000);
+                var hovered=test.Add(new HoverButton{Text="Hover"},24,102,136,38);
+                test.ActionButton("Save",272,102,136,true);
+                test.Show();
+                hovered.Hover();
+                CheckButtons(test);
+                using(var b=new Bitmap(hovered.Width,hovered.Height)){
+                    hovered.DrawToBitmap(b,hovered.ClientRectangle);
+                    for(int y=0;y<b.Height;y++){
+                        var color=b.GetPixel(b.Width/2,y);
+                        if(color.ToArgb()==Card.Sky.ToArgb() || color.ToArgb()==Card.Coral.ToArgb())
+                            throw new Exception("Unexpected accent stripe");
+                    }
+                }
+                test.Close();
             }
         }
         using(var c=new Card("Test",440)){
