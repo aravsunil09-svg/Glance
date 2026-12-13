@@ -1,0 +1,9 @@
+@echo off
+cd /d "%~dp0"
+set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
+set FLAGS=/nologo /optimize+ /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll
+"%CSC%" %FLAGS% /target:winexe /out:Glance.exe Glance.cs Provider.cs || exit /b 1
+if /i "%1"=="test" (
+  "%CSC%" %FLAGS% /out:Tests.exe /main:Tests Tests.cs Glance.cs Provider.cs || exit /b 1
+  Tests.exe
+)

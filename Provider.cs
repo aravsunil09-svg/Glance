@@ -1,0 +1,74 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+public class Provider {
+    public static readonly string[] Names = {"OpenAI", "OpenRouter", "Ollama (local)", "Custom"};
+    public static readonly string[] Urls = {
+        "https://api.openai.com/v1/chat/completions",
+        "https://openrouter.ai/api/v1/chat/completions",
+        "http://127.0.0.1:11434/v1/chat/completions", ""
+    };
+    public static readonly string[] Models = {"gpt-4.1-mini", "openai/gpt-4.1-mini", "llama3.2-vision", ""};
+    public int Index;
+    public string Url, Model, Key;
+    public static string FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Glance","connection.dat");
+    static readonly HttpClient Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) {Timeout=TimeSpan.FromSeconds(120)};
+    public void Validate() {
+        Uri u;
+        if (!Uri.TryCreate(Url, UriKind.Absolute, out u) || u.UserInfo.Length>0 ||
+            !(u.Scheme=="https" || (u.Scheme=="http" && u.IsLoopback)))
+            throw new ArgumentException("Use HTTPS or a local loopback HTTP endpoint.");
+        if (Index<0 || Index>=Names.Length || (Index!=3 && Url!=Urls[Index]))
+            throw new ArgumentException("Select a valid provider.");
+        if (String.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Enter a vision model ID.");
+        if (Index<2 && String.IsNullOrWhiteSpace(Key)) throw new ArgumentException("Enter your provider API key.");
+    }
+    public void Save() {
+        Validate();
+        Directory.CreateDirectory(Path.GetDirectoryName(FileName));
+        byte[] data=Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(this));
+        File.WriteAllBytes(FileName,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
+    }
+    public static Provider Load() {
+        if (!File.Exists(FileName)) return null;
+        var data=ProtectedData.Unprotect(File.ReadAllBytes(FileName),null,DataProtectionScope.CurrentUser);
+        var p=new JavaScriptSerializer().Deserialize<Provider>(Encoding.UTF8.GetString(data));
+        p.Validate();
+        return p;
+    }
+    public string Body(string question, byte[] png) {
+        var content=new object[] {
+            new {type="text",text=question},
+            new {type="image_url", image_url=new {url="data:image/png;base64,"+Convert.ToBase64String(png)}}
+        };
+        return new JavaScriptSerializer { MaxJsonLength=Int32.MaxValue }.Serialize(
+            new {model=Model,stream=false,messages=new[]{new {role="user",content=content}}});
+    }
+    public class Reply { public Choice[] choices {get;set;} }
+    public class Choice { public Message message {get;set;} }
+    public class Message { public string content {get;set;} }
+    public async Task<string> Ask(string question,byte[] png,CancellationToken token) {
+        Validate();
+        using (var req=new HttpRequestMessage(HttpMethod.Post,Url)) {
+            if (!String.IsNullOrEmpty(Key)) req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Key);
+            req.Content=new StringContent(Body(question,png),Encoding.UTF8,"application/json");
+            using (var res=await Client.SendAsync(req,token)) {
+                if (!res.IsSuccessStatusCode) {
+                    int code=(int)res.StatusCode;
+                    throw new InvalidOperationException("HTTP "+code+"  "+(code==401 || code==403 ? "Check your API key and model access." : code==429 ? "Rate limit reached. Check quota or retry later." : "Check the endpoint, vision model ID and image size."));
+                }
+                var reply=new JavaScriptSerializer().Deserialize<Reply>(await res.Content.ReadAsStringAsync());
+                if(reply==null || reply.choices==null || reply.choices.Length==0 || reply.choices[0].message==null ||
+                   String.IsNullOrWhiteSpace(reply.choices[0].message.content))
+                    throw new InvalidOperationException("No text returned. Check your model supports images.");
+                return reply.choices[0].message.content;
+            }
+        }
+    }
+}
