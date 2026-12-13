@@ -1,0 +1,86 @@
+import json
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import patch
+import core
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.server.calls.append((self.headers.get("Authorization"),
+                                 json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        self.send_response(self.server.code)
+        self.send_header("Location", "/redirected")
+        self.end_headers()
+        self.wfile.write(self.server.body)
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = server
+        server.calls = []
+        server.code = 200
+        server.body = b'{"choices":[{"message":{"content":"sample"}}]}'
+        threading.Thread(target=server.serve_forever, args=(.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.config = ["Custom", "http://127.0.0.1:%s/v1/chat/completions" % server.server_port, "test"]
+
+    def ask(self):
+        return core.ask(self.config, "dummy-key", "What?", b"test")
+
+    def test_geometry(self):
+        self.assertEqual(core.crop_bounds((60, 42), (-1, 2), 200, 80, 100, 40), (0, 4, 120, 76))
+        self.assertIsNone(core.crop_bounds((3, 4), (3, 4), 20, 20, 20, 20))
+
+    def test_settings(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "glance/settings"):
+            core.save(*self.config)
+            self.assertEqual(json.loads(core.CONFIG.read_text()), self.config)
+
+    def test_destinations(self):
+        for url in ["http://example.com", "http://localhost.evil", "https://a:b@host", "file:///tmp/a"]:
+            with self.assertRaises(ValueError):
+                core.validate("Custom", url, "model")
+        with self.assertRaises(ValueError):
+            core.validate("OpenAI", "https://example.org", "model")
+
+    def test_image(self):
+        self.assertEqual(self.ask(), "sample")
+        auth, data = self.server.calls[0]
+        self.assertEqual(auth, "Bearer dummy-key")
+        self.assertNotIn("dummy-key", str(data))
+        text, image = data["messages"][0]["content"]
+        self.assertEqual(text["text"], "What?")
+        self.assertEqual(image["image_url"]["url"], "data:image/png;base64,dGVzdA==")
+
+    def test_redirect(self):
+        self.server.code = 302
+        with self.assertRaisesRegex(ValueError, "302"):
+            self.ask()
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_bad_reply(self):
+        self.server.body = b"{}"
+        with self.assertRaisesRegex(ValueError, "text reply"):
+            self.ask()
+
+    def test_keyring(self):
+        with patch("core.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "dummy-key"
+            core.secret(self.config[1], "dummy-key")
+            self.assertNotIn("dummy-key", run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs["input"], "dummy-key")
+            self.assertEqual(core.secret(self.config[1]), "dummy-key")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -127,7 +127,18 @@ class Glance : Form {
             prompt.Text="Explain what’s in this screenshot.";
             var answer=c.Add(new TextBox {Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical},24,94,432,337);
             answer.Visible=false;
-            var status=c.LabelAt("Only this crop will be sent.",24,362);
+            string[] labels={"Explain","Read text","Translate","Debug"};
+            string[] questions={prompt.Text,
+                "Transcribe the visible text exactly, preserving line breaks.",
+                "Translate the visible text into English, preserving the layout.",
+                "Explain the visible error and suggest a fix."};
+            var shortcuts=new Button[labels.Length];
+            for(int i=0;i<labels.Length;i++){
+                var question=questions[i];
+                shortcuts[i]=c.ActionButton(labels[i],24+110*i,344,102,false);
+                shortcuts[i].Click+=(s,e)=>{prompt.Text=question;prompt.Focus();prompt.SelectAll();};
+            }
+            var status=c.LabelAt("Only this crop will be sent.",24,392);
             var retake=c.ActionButton("Retake",24,452,104,false);
             var copy=c.ActionButton("Copy",138,452,104,false);copy.Visible=false;
             var send=c.ActionButton("Send",326,452,130,true);
@@ -141,18 +152,19 @@ class Glance : Form {
                 if(provider==null){EditConnection();refresh();return;}
                 if(String.IsNullOrWhiteSpace(prompt.Text)){prompt.Focus();return;}
                 send.Enabled=settings.Enabled=retake.Enabled=prompt.Enabled=false;
+                foreach(var shortcut in shortcuts)shortcut.Enabled=false;
                 status.Text="Waiting for a reply…   Esc to dismiss";
                 try {
                     byte[] bytes;
                     using(var stream=new MemoryStream()){image.Save(stream,ImageFormat.Png);bytes=stream.ToArray();}
                     var text=await provider.Ask(prompt.Text,bytes,cancel.Token);
                     if(cancel.IsCancellationRequested)return;
-                    answer.Text=text;answer.Visible=true;answer.BringToFront();answer.Focus();
+                    status.Visible=false;answer.Text=text;answer.Visible=true;answer.BringToFront();answer.Focus();
                     copy.Visible=true;send.Text="Done";
                 } catch(OperationCanceledException){if(!c.IsDisposed)status.Text="Request timed out.";}
                 catch(InvalidOperationException ex){if(!c.IsDisposed)status.Text=ex.Message;}
                 catch{if(!c.IsDisposed)status.Text="Could not get a reply. Check your connection.";}
-                finally {if(!c.IsDisposed){send.Enabled=retake.Enabled=true;settings.Enabled=prompt.Enabled=!answer.Visible;}}
+                finally {if(!c.IsDisposed){send.Enabled=retake.Enabled=true;settings.Enabled=prompt.Enabled=!answer.Visible;foreach(var shortcut in shortcuts)shortcut.Enabled=!answer.Visible;}}
             };
             return c.ShowDialog()==DialogResult.Retry;
         }
@@ -181,7 +193,7 @@ class Card : Form {
         Controls.Add(v);v.SetBounds(Px(x),Px(y),Px(w),Px(h));return v;
     }
     public Label LabelAt(string text,int x,int y,bool heading=false) {
-        var l=Add(new Label{Text=text,AutoEllipsis=true},x,y,(y==369 || y==14)?290:432,heading?42:(y==362?72:26));
+        var l=Add(new Label{Text=text,AutoEllipsis=true},x,y,(y==369 || y==14)?290:432,heading?42:(y==392?52:26));
         l.BackColor=Ink;l.ForeColor=heading?Mint:Color.FromArgb(190,201,214);
         if(heading)l.Font=new Font("Segoe UI",Px(24),FontStyle.Bold,GraphicsUnit.Pixel);
         return l;
@@ -242,4 +254,3 @@ class Selector : Form {
         }
     }
 }
-

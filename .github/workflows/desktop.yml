@@ -1,0 +1,37 @@
+name: Desktop checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          /usr/bin/python3 -m unittest discover -s linux -v
+          /usr/bin/python3 linux/package.py
+          dpkg-deb --info ./glance-overlay_*_all.deb
+          sudo apt-get update -qq
+          sudo apt-get install -y ./glance-overlay_*_all.deb xvfb xauth
+          xvfb-run -a /usr/bin/python3 linux/smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glance-Linux
+          path: |
+            *.deb
+            *.tar.gz
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: .\build.cmd test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glance-Windows
+          path: Glance.exe

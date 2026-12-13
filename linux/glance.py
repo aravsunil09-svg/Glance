@@ -1,0 +1,349 @@
+#!/usr/bin/python3
+"""Glance Linux desktop client. Start from a desktop shortcut."""
+import json
+import os
+import sys
+import threading
+import uuid
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Gio
+import core
+
+PORTAL = "org.freedesktop.portal.Desktop"
+REQUEST = "org.freedesktop.portal.Request"
+CSS = b"""
+window, dialog, .background { background: #151a21; color: #ecf2f7; }
+label { color: inherit; }
+.title { font-size: 21px; font-weight: bold; color: #73ebbf; }
+button, entry, textview text { background: #283240; color: #f3f6fa; border: none; padding: 7px; }
+button:hover { background: #405164; }
+button.primary { background: #73ebbf; color: #152922; font-weight: bold; }
+button:disabled { opacity: 0.5; }
+entry:focus { box-shadow: inset 0 -2px #73ebbf; }
+"""
+
+
+def row():
+    return Gtk.Box(spacing=7)
+
+
+def add(box, widget, expand=False):
+    box.pack_start(widget, expand, True, 0)
+    return widget
+
+
+def label(box, text, title=False):
+    widget = add(box, Gtk.Label(label=text, xalign=0))
+    widget.set_line_wrap(True)
+    widget.set_max_width_chars(54)
+    if title:
+        widget.get_style_context().add_class("title")
+    return widget
+
+
+def button(box, text, callback, primary=False):
+    widget = add(box, Gtk.Button(label=text))
+    if primary:
+        widget.get_style_context().add_class("primary")
+    widget.connect("clicked", lambda *_: callback())
+    return widget
+
+
+def resize(image, max_width, max_height):
+    w, h = image.get_width(), image.get_height()
+    ratio = min(1, max_width / w, max_height / h)
+    return image.scale_simple(max(1, round(w * ratio)), max(1, round(h * ratio)),
+                              GdkPixbuf.InterpType.BILINEAR)
+
+
+class Glance:
+    def __init__(self):
+        self.window = Gtk.Window(title="Glance")
+        self.window.set_keep_above(True)
+        self.window.set_position(Gtk.WindowPosition.CENTER)
+        self.window.connect("destroy", lambda *_: Gtk.main_quit())
+        self.window.connect("key-press-event", self.keyboard)
+        self.connection = None
+        self.key = ""
+        self.pending = False
+        self.subscription = None
+        try:
+            values = json.loads(core.CONFIG.read_text())
+            core.validate(*values)
+            self.connection = values
+            self.key = core.secret(values[1])
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        if self.connection and "--settings" not in sys.argv:
+            self.capture()
+        else:
+            self.settings(self.capture)
+
+    def keyboard(self, _, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.window.destroy()
+            return True
+        return False
+
+    def page(self, title="Glance", width=480):
+        self.window.hide()
+        old = self.window.get_child()
+        if old:
+            old.destroy()
+        self.window.resize(width, 1)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        self.window.add(box)
+        label(box, title, True)
+        return box
+
+    def settings(self, done):
+        box = self.page("Connection")
+        provider = add(box, Gtk.ComboBoxText())
+        for name in core.PRESETS:
+            provider.append_text(name)
+        label(box, "Chat completions URL")
+        endpoint = add(box, Gtk.Entry())
+        label(box, "Vision model ID")
+        model = add(box, Gtk.Entry())
+        label(box, "API key  /  optional for local models")
+        key = add(box, Gtk.Entry(visibility=False))
+        remember = add(box, Gtk.CheckButton(label="Remember key in desktop keyring"))
+        note = label(box, "The shortcut starts a new session each time.")
+
+        def change(*_):
+            name = provider.get_active_text()
+            url, model_id = core.PRESETS[name]
+            saved = self.connection and self.connection[0] == name
+            if saved:
+                _, url, model_id = self.connection
+            endpoint.set_editable(name == "Custom")
+            endpoint.set_text(url)
+            model.set_text(model_id)
+            key.set_text(self.key if saved else "")
+
+        def save():
+            values = [provider.get_active_text(), endpoint.get_text().strip(), model.get_text().strip()]
+            token = key.get_text().strip()
+            try:
+                core.validate(*values)
+                if values[0] in ("OpenAI", "OpenRouter") and not token:
+                    raise ValueError("Enter an API key for this provider.")
+                if remember.get_active() and token:
+                    core.secret(values[1], token)
+                core.save(*values)
+            except (ValueError, OSError) as exc:
+                note.set_text(str(exc))
+                return
+            self.connection, self.key = values, token
+            done()
+
+        endpoint.connect("changed", lambda *_: key.set_text(""))
+        provider.connect("changed", change)
+        provider.set_active(list(core.PRESETS).index(self.connection[0]) if self.connection else 0)
+        button(box, "Save and continue", save, True)
+        self.window.show_all()
+
+    def capture(self):
+        self.window.hide()
+        self.image = None
+        GLib.timeout_add(250, self.begin_capture)
+
+    def begin_capture(self):
+        try:
+            display = Gdk.Display.get_default()
+            if "X11" in type(display).__name__ and not os.getenv("WAYLAND_DISPLAY"):
+                root = Gdk.get_default_root_window()
+                image = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+                if image:
+                    self.select(image)
+                    return
+            self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            token = "glance" + uuid.uuid4().hex
+            sender = self.bus.get_unique_name()[1:].replace(".", "_")
+            self.path = "/org/freedesktop/portal/desktop/request/" + sender + "/" + token
+            self.subscription = self.bus.signal_subscribe(
+                PORTAL, REQUEST, "Response", None, None, Gio.DBusSignalFlags.NONE, self.response)
+            options = {"handle_token": GLib.Variant("s", token), "interactive": GLib.Variant("b", True)}
+            result = self.bus.call_sync(PORTAL, "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Screenshot", "Screenshot",
+                GLib.Variant("(sa{sv})", ("", options)), GLib.VariantType.new("(o)"),
+                Gio.DBusCallFlags.NONE, 15000, None)
+            self.path = result.unpack()[0]
+        except (GLib.Error, RuntimeError):
+            self.failed()
+
+    def response(self, bus, sender, path, interface, signal, params, *args):
+        if path != self.path:
+            return
+        bus.signal_unsubscribe(self.subscription)
+        self.subscription = None
+        status, result = params.unpack()
+        if status == 1:
+            self.window.destroy()
+            return
+        try:
+            if status:
+                raise ValueError
+            filename = Gio.File.new_for_uri(result["uri"]).get_path()
+            if not filename:
+                raise ValueError
+            self.select(GdkPixbuf.Pixbuf.new_from_file(filename))
+        except (GLib.Error, KeyError, ValueError):
+            self.failed()
+
+    def failed(self):
+        if self.subscription:
+            self.bus.signal_unsubscribe(self.subscription)
+            self.subscription = None
+        box = self.page("Capture unavailable")
+        label(box, "Check screenshot permission and your desktop’s xdg-desktop-portal backend.")
+        button(box, "Retry", self.capture, True)
+        self.window.show_all()
+
+    def select(self, image):
+        screen = Gdk.Display.get_default()
+        monitor = screen.get_primary_monitor() or screen.get_monitor(0)
+        area = monitor.get_workarea()
+        shown = resize(image, min(1500, area.width - 100), max(120, area.height - 220))
+        w, h = shown.get_width(), shown.get_height()
+        box = self.page("Drag to select  ·  Esc to cancel", max(w + 36, 380))
+        canvas = add(box, Gtk.DrawingArea())
+        canvas.set_size_request(w, h)
+        canvas.set_halign(Gtk.Align.CENTER)
+        canvas.set_valign(Gtk.Align.CENTER)
+        canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                          Gdk.EventMask.POINTER_MOTION_MASK)
+        start = end = None
+
+        def draw(_, cr):
+            Gdk.cairo_set_source_pixbuf(cr, shown, 0, 0)
+            cr.paint()
+            if start and end:
+                x, y = start
+                cr.rectangle(x, y, end[0] - x, end[1] - y)
+                cr.set_source_rgba(.45, .92, .75, .18)
+                cr.fill_preserve()
+                cr.set_source_rgb(.45, .92, .75)
+                cr.set_line_width(2)
+                cr.stroke()
+
+        def press(_, event):
+            nonlocal start, end
+            if event.button == 1:
+                start = end = (event.x, event.y)
+
+        def move(_, event):
+            nonlocal end
+            if start:
+                end = (event.x, event.y)
+                canvas.queue_draw()
+
+        def release(_, event):
+            nonlocal start, end
+            if start and event.button == 1:
+                bounds = core.crop_bounds(start, (event.x, event.y),
+                                          image.get_width(), image.get_height(), w, h)
+                start = end = None
+                if bounds:
+                    self.review(image.new_subpixbuf(*bounds).copy())
+                else:
+                    canvas.queue_draw()
+
+        canvas.connect("draw", draw)
+        canvas.connect("button-press-event", press)
+        canvas.connect("motion-notify-event", move)
+        canvas.connect("button-release-event", release)
+        actions = add(box, row())
+        button(actions, "Retake", self.capture)
+        button(actions, "Use entire preview", lambda: self.review(image), True)
+        self.window.show_all()
+        canvas.get_window().set_cursor(Gdk.Cursor.new_from_name(screen, "crosshair"))
+
+    def review(self, image):
+        box = self.page()
+        self.image = image
+        label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
+        add(box, Gtk.Image.new_from_pixbuf(resize(image, 440, 190)))
+        choices = add(box, row())
+        prompt = add(box, Gtk.Entry())
+        for name, text in core.PROMPTS.items():
+            button(choices, name, lambda value=text: prompt.set_text(value))
+        prompt.set_text(core.PROMPTS["Explain"])
+        status = label(box, "Only this selection and your question will be sent.")
+        actions = add(box, row())
+        button(actions, "Retake", self.capture)
+        button(actions, "Connection", lambda: self.settings(lambda: self.review(image)))
+
+        def send(*_):
+            question = prompt.get_text().strip()
+            if self.pending or not question:
+                return
+            if not self.key and self.connection[0] in ("OpenAI", "OpenRouter"):
+                status.set_text("Enter your API key in Connection.")
+                return
+            self.pending = True
+            for widget in (actions, choices, prompt):
+                widget.set_sensitive(False)
+            status.set_text("Waiting for a reply…   Esc to dismiss")
+            ok, png = image.save_to_bufferv("png", [], [])
+            if not ok:
+                finish(None, "Cannot encode this image.")
+                return
+
+            def worker():
+                try:
+                    answer = core.ask(self.connection, self.key, question, png)
+                    GLib.idle_add(finish, answer, None)
+                except ValueError as exc:
+                    GLib.idle_add(finish, None, str(exc))
+                except Exception:
+                    GLib.idle_add(finish, None, "Request failed. Check your connection.")
+            threading.Thread(target=worker, daemon=True).start()
+
+        def finish(answer, failure):
+            self.pending = False
+            if failure:
+                status.set_text(failure)
+                for widget in (actions, choices, prompt):
+                    widget.set_sensitive(True)
+                return
+            self.result(answer)
+
+        button(actions, "Send", send, True)
+        prompt.connect("activate", send)
+        self.window.show_all()
+        prompt.grab_focus()
+        prompt.select_region(0, -1)
+
+    def result(self, answer):
+        box = self.page("Answer")
+        scroll = add(box, Gtk.ScrolledWindow(), True)
+        scroll.set_size_request(440, 320)
+        view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                            left_margin=12, right_margin=12, top_margin=12)
+        view.get_buffer().set_text(answer)
+        scroll.add(view)
+        actions = add(box, row())
+
+        def copy():
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clipboard.set_text(answer, -1)
+            clipboard.store()
+            copy_button.set_label("Copied")
+
+        button(actions, "Retake", self.capture)
+        copy_button = button(actions, "Copy", copy)
+        button(actions, "Done", self.window.destroy, True)
+        self.window.show_all()
+
+
+if __name__ == "__main__":
+    GLib.set_prgname("glance")
+    style = Gtk.CssProvider()
+    style.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, 600)
+    app = Glance()
+    Gtk.main()

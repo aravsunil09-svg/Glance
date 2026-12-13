@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Glance
+Comment=Select a screen region and ask a vision model
+Exec=glance
+Icon=glance
+Type=Application
+Terminal=false
+Categories=Utility;Graphics;
+Actions=Settings;
+
+[Desktop Action Settings]
+Name=Connection
+Exec=glance --settings
