@@ -1,6 +1,9 @@
 #!/usr/bin/python3
 """Glance Linux desktop client. Start from a desktop shortcut."""
 import json
+import base64
+import datetime
+import archive
 import os
 import sys
 import subprocess
@@ -148,8 +151,18 @@ def draw_selection(cr, shown, start, end, theme):
     cr.restore()
 
 
+def expire_history():
+    try:
+        archive.prune()
+    except OSError:
+        pass
+    return True
+
+
 class Glance:
     def __init__(self):
+        expire_history()
+        GLib.timeout_add_seconds(3600, expire_history)
         self.window = Gtk.Window(title="Glance")
         self.window.set_keep_above(True)
         self.window.set_decorated(False)
@@ -178,7 +191,9 @@ class Glance:
             self.key = "" if values[0] == core.PLAN else core.secret(values[1])
         except (OSError, ValueError, TypeError, AttributeError):
             pass
-        if not self.connection:
+        if "--history" in sys.argv:
+            GLib.idle_add(self.history_dialog, True)
+        elif not self.connection:
             box = self.page("Welcome to Glance")
             label(box, "1    Connect your ChatGPT plan, a hosted API or a local model.")
             label(box, "2    Run glance or bind it to a desktop shortcut. Drag to select a region.")
@@ -450,7 +465,7 @@ class Glance:
         endpoint = add(fields, Gtk.Entry())
         label(fields, "Vision model ID")
         model = add(fields, Gtk.Entry())
-        label(fields, "API key  /  optional for local models")
+        key_label = label(fields, "API key  /  optional for local models")
         key = add(fields, Gtk.Entry(visibility=False))
         remember = add(fields, Gtk.CheckButton(label="Remember key in desktop keyring"))
         plan = add(box, Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8))
@@ -489,6 +504,9 @@ class Glance:
             saved = self.connection and self.connection[0] == name
             if saved:
                 _, url, model_id = self.connection
+            key_label.set_text({"Google Gemini": "Gemini API key · Google AI Studio",
+                                "Anthropic Claude": "Claude API key · Anthropic Console"}.get(
+                                    name, "API key  /  optional for local models"))
             endpoint.set_editable(name == "Custom")
             endpoint.set_text(url)
             model.set_text(model_id)
@@ -499,7 +517,7 @@ class Glance:
             token = key.get_text().strip()
             try:
                 core.validate(*values)
-                if values[0] in ("OpenAI", "OpenRouter") and not token:
+                if values[0] in core.HOSTED and not token:
                     raise ValueError("Enter an API key for this provider.")
                 if remember.get_active() and token:
                     core.secret(values[1], token)
@@ -537,6 +555,7 @@ class Glance:
         options = add(box, row())
         startup = add(options, Gtk.CheckButton(label="Launch at sign-in", active=core.startup()))
         button(options, "Quick actions", self.edit_actions)
+        button(options, "History", self.history_dialog)
         footer = add(box, row())
         button(footer, "Capture shortcut", rebind)
         button(footer, "Themes", self.edit_themes)
@@ -650,12 +669,162 @@ class Glance:
         self.window.show_all()
         canvas.get_window().set_cursor(Gdk.Cursor.new_from_name(screen, "crosshair"))
 
-    def review(self, image):
+    def history_dialog(self, standalone=False, inspect=None):
+        dialog = Gtk.Dialog(title="Chat history", transient_for=self.window, modal=True)
+        dialog.get_style_context().add_class("glass")
+        dialog.set_keep_above(True)
+        box = dialog.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
+        box.set_margin_bottom(14)
+        label(box, "Chat history", True)
+        prefs = archive.options()
+        toolbar = add(box, row())
+        mode = add(toolbar, Gtk.ComboBoxText())
+        for item in ("History off", "Save text", "Save text + crop"):
+            mode.append_text(item)
+        mode.set_active(prefs["mode"])
+        days = add(toolbar, Gtk.ComboBoxText())
+        for value in (7, 30, 90):
+            days.append_text(f"{value} days")
+        days.set_active((7, 30, 90).index(prefs["days"]))
+        private = add(toolbar, Gtk.CheckButton(label="Incognito", active=prefs["incognito"]))
+        note = label(box, "Encrypted locally. Expiry runs from the last saved reply.")
+        search = add(box, Gtk.SearchEntry(placeholder_text="Search questions and replies"))
+        results = add(box, Gtk.ComboBoxText())
+        preview = add(box, Gtk.Image())
+        scroll = add(box, Gtk.ScrolledWindow(), True)
+        scroll.set_size_request(450, 190)
+        body = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        scroll.add(body)
+        records, matches = [], []
+        selected = None
+
+        def confirm(message):
+            popup = Gtk.MessageDialog(transient_for=dialog, modal=True, text=message,
+                                      buttons=Gtk.ButtonsType.YES_NO)
+            accepted = popup.run() == Gtk.ResponseType.YES
+            popup.destroy()
+            return accepted
+
+        def apply():
+            period = (7, 30, 90)[days.get_active()]
+            if period < archive.options()["days"] and not confirm(f"Delete chats older than {period} days now?"):
+                return
+            try:
+                archive.configure(mode.get_active(), period, private.get_active())
+                note.set_text("Settings saved. Incognito pauses saving." if private.get_active() else "Settings saved.")
+                load()
+            except (OSError, ValueError) as exc:
+                note.set_text(str(exc))
+
+        def change(*_):
+            index = results.get_active()
+            item = matches[index] if index >= 0 else None
+            body.get_buffer().set_text(archive.transcript(item) if item else
+                                       ("No matching chats" if records else "No saved chats"))
+            remove.set_sensitive(bool(item))
+            resume.set_sensitive(bool(item))
+            preview.clear()
+            if item and item["image"]:
+                try:
+                    preview.set_from_pixbuf(resize(self.saved_crop(archive.read(item["path"])), 410, 95))
+                except (ValueError, GLib.Error):
+                    note.set_text("Crop unavailable.")
+
+        def filter_chats(*_):
+            results.remove_all()
+            term = search.get_text().strip().casefold()
+            matches[:] = [item for item in records if term in archive.transcript(item).casefold()]
+            for item in matches:
+                date = datetime.datetime.fromtimestamp(item["updated"]).strftime("%b %d  %H:%M")
+                title = " ".join(item["turns"][0][0].split())[:22]
+                results.append_text(f'{date}   {item["connection"][0]}   {title}')
+            results.set_active(0 if matches else -1)
+            if not matches:
+                change()
+
+        def load():
+            try:
+                items, missed = archive.entries()
+                records[:] = items
+                if missed:
+                    note.set_text(f"{missed} chats could not be decrypted.")
+                filter_chats()
+            except (ValueError, OSError) as exc:
+                note.set_text(str(exc))
+
+        def delete(all_chats=False):
+            if not confirm("Delete all saved chats and crops?" if all_chats else "Delete this chat?"):
+                return
+            try:
+                if all_chats:
+                    archive.clear()
+                else:
+                    matches[results.get_active()]["path"].unlink(missing_ok=True)
+                load()
+            except OSError:
+                note.set_text("Could not delete saved history.")
+
+        def reopen():
+            nonlocal selected
+            saved = archive.options()
+            if (saved["mode"] != mode.get_active() or saved["incognito"] != private.get_active()
+                    or saved["days"] != (7, 30, 90)[days.get_active()]):
+                note.set_text("Apply your history settings before continuing.")
+                return
+            item = matches[results.get_active()]
+            if not self.connection or self.connection[:2] != item["connection"][:2]:
+                note.set_text("Save the original provider and endpoint in Connection before continuing.")
+                return
+            try:
+                archive.prune()
+                record = archive.read(item["path"])
+                selected = (self.saved_crop(record), record)
+                dialog.response(Gtk.ResponseType.OK)
+            except (ValueError, OSError, GLib.Error):
+                note.set_text("Chat expired or unavailable.")
+
+        button(toolbar, "Apply", apply, True)
+        footer = add(box, row())
+        remove = button(footer, "Delete", delete)
+        button(footer, "Clear all", lambda: delete(True))
+        button(footer, "Close", lambda: dialog.response(Gtk.ResponseType.CANCEL))
+        resume = button(footer, "Continue", reopen, True)
+        remove.set_sensitive(False)
+        resume.set_sensitive(False)
+        results.connect("changed", change)
+        search.connect("changed", filter_chats)
+        load()
+        dialog.show_all()
+        if inspect:
+            GLib.idle_add(inspect, dialog, search, results, resume)
+        dialog.run()
+        dialog.destroy()
+        if selected:
+            self.review(*selected)
+        elif standalone:
+            self.window.destroy()
+        return False
+
+    @staticmethod
+    def saved_crop(record):
+        if not record["image"]:
+            return None
+        loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+        loader.write(base64.b64decode(record["image"]))
+        loader.close()
+        return loader.get_pixbuf()
+
+    def review(self, image, reopened=None):
         box = self.page()
         self.image = image
         label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
-        history = []
-        preview = add(box, Gtk.Image.new_from_pixbuf(opaque_image(resize(image, 440, 190))))
+        record = reopened or {"turns": []}
+        history = record["turns"][-6:]
+        prefs = archive.options()
+        preview = add(box, Gtk.Image.new_from_pixbuf(opaque_image(resize(image, 440, 190))) if image else Gtk.Image())
         hint = label(box, "Quick actions  ·  Sends immediately" if self.theme.get("Liquid") else "QUICK ACTIONS  /  Sends immediately")
         hint.get_style_context().add_class("hint")
         choices = add(box, row())
@@ -734,6 +903,8 @@ class Glance:
             quick.set_image(action_image(icon, themes.visible(self.theme["Colors"][index+2], self.theme["Colors"][1])))
             quick.set_always_show_image(True)
             quick.set_image_position(Gtk.PositionType.TOP)
+        private = add(box, Gtk.CheckButton(label="Incognito · skip local history", active=prefs["incognito"]))
+        private.set_sensitive(not prefs["incognito"])
         status = label(box, "Esc to dismiss")
         actions = add(box, row())
         button(actions, "Retake", self.capture)
@@ -752,21 +923,34 @@ class Glance:
             question = value or prompt.get_text().strip()
             if self.pending or not question:
                 return
-            if not self.key and self.connection[0] in ("OpenAI", "OpenRouter"):
-                status.set_text("Enter your API key in Connection.")
-                return
+            if not self.key and self.connection[0] in core.HOSTED:
+                if not reopened:
+                    status.set_text("Enter your API key in Connection.")
+                    return
+                login = Gtk.Dialog(title="API key", transient_for=self.window, modal=True)
+                panel = login.get_content_area()
+                label(panel, "Enter your " + self.connection[0] + " API key for this session.")
+                entry = add(panel, Gtk.Entry(visibility=False))
+                login.add_button("Cancel", Gtk.ResponseType.CANCEL)
+                login.add_button("Continue", Gtk.ResponseType.OK)
+                login.show_all()
+                if login.run() == Gtk.ResponseType.OK:
+                    self.key = entry.get_text().strip()
+                login.destroy()
+                if not self.key:
+                    return
             self.pending = True
             for widget in (actions, choices, compose):
                 widget.set_sensitive(False)
             status.set_text("Thinking…")
-            ok, png = image.save_to_bufferv("png", [], [])
+            ok, png = image.save_to_bufferv("png", [], []) if image else (True, None)
             if not ok:
                 self.pending = False
                 for widget in (actions, choices, compose):
                     widget.set_sensitive(True)
                 status.set_text("Cannot encode this image.")
                 return
-            for widget in (preview, hint, choices, connection):
+            for widget in (preview, hint, choices, connection, private):
                 widget.hide()
             scroll.show()
             open_panel()
@@ -814,6 +998,7 @@ class Glance:
                         self.window.resize(480, 1)
                         for widget in (preview, hint, choices, connection):
                             widget.show()
+                        private.set_visible(bool(prefs["mode"]))
                     status.set_text(failure)
                     return
                 if not streamed:
@@ -823,7 +1008,13 @@ class Glance:
                 prompt.set_text("")
                 prompt.set_placeholder_text("Ask a follow-up")
                 prompt.grab_focus()
-                status.set_text("Complete")
+                record["turns"].append([question, answer])
+                status.set_text("Incognito" if private.get_active() else "Complete")
+                if prefs["mode"] and not private.get_active():
+                    try:
+                        archive.save(record, self.connection, png)
+                    except (ValueError, OSError):
+                        status.set_text("Not saved · check keyring")
                 copy_button.set_label("Copy")
                 copy_button.show()
                 done.show()
@@ -843,10 +1034,23 @@ class Glance:
         self.window.show_all()
         for widget in (scroll, copy_button, done):
             widget.hide()
+        private.set_visible(bool(prefs["mode"]))
+        if reopened:
+            for widget in (preview, hint, choices, connection, private):
+                widget.hide()
+            scroll.show()
+            open_panel()
+            append(archive.transcript(record))
+            status.set_text("With crop" if image else "Text only")
+            copy_button.show()
+            done.show()
+            prompt.set_placeholder_text("Ask a follow-up")
         prompt.grab_focus()
 
 
 def tray():
+    expire_history()
+    GLib.timeout_add_seconds(3600, expire_history)
     icon = Gtk.StatusIcon.new_from_file(os.path.join(os.path.dirname(__file__), "glance.svg"))
     icon.set_tooltip_text("Glance")
     menu = Gtk.Menu()
@@ -855,7 +1059,7 @@ def tray():
         subprocess.Popen([sys.executable, "-E", "-s", os.path.abspath(__file__), *args])
 
     for title, callback in (("Capture", launch), ("Settings", lambda: launch("--settings")),
-                            ("Quit Glance", Gtk.main_quit)):
+                            ("History", lambda: launch("--history")), ("Quit Glance", Gtk.main_quit)):
         item = Gtk.MenuItem(label=title)
         item.connect("activate", lambda _, fn=callback: fn())
         menu.append(item)

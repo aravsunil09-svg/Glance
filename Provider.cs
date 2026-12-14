@@ -9,13 +9,15 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 public class Provider {
-    public static readonly string[] Names = {"OpenAI", "OpenRouter", "Ollama (local)", "Custom", ChatPlan.Name};
+    public static readonly string[] Names = {"OpenAI", "OpenRouter", "Ollama (local)", "Custom", ChatPlan.Name, "Google Gemini", "Anthropic Claude"};
     public static readonly string[] Urls = {
         "https://api.openai.com/v1/chat/completions",
         "https://openrouter.ai/api/v1/chat/completions",
-        "http://127.0.0.1:11434/v1/chat/completions", "", ""
+        "http://127.0.0.1:11434/v1/chat/completions", "", "",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "https://api.anthropic.com/v1/chat/completions"
     };
-    public static readonly string[] Models = {"gpt-5.4-mini", "openai/gpt-5.4-mini", "llama3.2-vision", "", "Automatic"};
+    public static readonly string[] Models = {"gpt-5.4-mini", "openai/gpt-5.4-mini", "llama3.2-vision", "", "Automatic", "gemini-4-hydrogen", "claude-sonnet-5-5"};
     public int Index;
     public string Url, Model, Key;
     public static string FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Glance","connection.dat");
@@ -32,7 +34,7 @@ public class Provider {
         if (Index<0 || Index>=Names.Length || (Index!=3 && Url!=Urls[Index]))
             throw new ArgumentException("Select a valid provider.");
         if (String.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Enter a vision model ID.");
-        if (Index<2 && String.IsNullOrWhiteSpace(Key)) throw new ArgumentException("Enter your provider API key.");
+        if ((Index<2 || Index>=5) && String.IsNullOrWhiteSpace(Key)) throw new ArgumentException("Enter your provider API key.");
     }
     public void Save() {
         Validate();
@@ -48,18 +50,18 @@ public class Provider {
         return p;
     }
     public string Body(string question, byte[] png,List<string[]> history=null) {
-        var content=new object[] {
-            new {type="text",text=question},
-            new {type="image_url", image_url=new {url="data:image/png;base64,"+Convert.ToBase64String(png)}}
-        };
+        var content=new List<object>();
+        content.Add(new {type="text",text=question});
+        if(png!=null)content.Add(new {type="image_url",image_url=new {url="data:image/png;base64,"+Convert.ToBase64String(png)}});
         var messages=new List<object>();
         if(history!=null)foreach(var pair in history){
             messages.Add(new {role="user",content=pair[0]});
             messages.Add(new {role="assistant",content=pair[1]});
         }
         messages.Add(new {role="user",content=content});
-        return new JavaScriptSerializer { MaxJsonLength=Int32.MaxValue }.Serialize(
-            new {model=Model,stream=true,messages=messages});
+        var payload=new Dictionary<string,object>{{"model",Model},{"stream",true},{"messages",messages}};
+        if(Index==6)payload.Add("max_tokens",8192);
+        return new JavaScriptSerializer { MaxJsonLength=Int32.MaxValue }.Serialize(payload);
     }
     public class Reply { public Choice[] choices {get;set;} }
     public class Choice { public Message delta {get;set;} public Message message {get;set;} }

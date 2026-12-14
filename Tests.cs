@@ -255,6 +255,61 @@ class Tests {
                       saved[1][1]==old[1][1],"custom action label, prompt and icon saved separately");
             }
         }finally{File.Delete(actionPath);Directory.Delete(themeFolder);}
+        foreach(int id in new[]{5,6}){
+            var preset=new Provider{Index=id,Model=Provider.Models[id],Url=Provider.Urls[id],Key="fake"};
+            preset.Validate();
+            Check(preset.Body("test",new byte[]{1,2}).Contains("image_url") &&
+                  !preset.Body("test",null).Contains("image_url"),"vision and text requests for "+Provider.Names[id]);
+            preset.Key="";
+            try{preset.Validate();throw new Exception("Missing key accepted");}catch(ArgumentException){}
+        }
+        var record=new ChatRecord();
+        record.Turns.Add(new[]{"Private question","Answer with unique needle"});
+        byte[] sample=new byte[]{5,9,1};
+        Check(!Archive.Save(record,plan,sample,false) && !Directory.Exists(Archive.Folder),"history off by default");
+        try{
+            Archive.Configure(new HistoryOptions{Mode=1,Days=7});
+            Check(!Archive.Save(record,plan,sample,true),"incognito skips storage");
+            Archive.Save(record,plan,sample,false);
+            Check(!File.ReadAllText(record.FilePath).Contains("Private question") &&
+                  Archive.Read(record.FilePath).Picture==null,"DPAPI history without image");
+            ChatRecord reopened=Archive.Browse(null,plan,card=>{
+                card.TopMost=false;card.Opacity=0;card.Location=new Point(-20000,-20000);
+                card.Shown+=(s,e)=>{
+                    foreach(Control item in card.Controls)if(item is Panel)item.Controls[0].Text="NEEDLE";
+                    if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
+                        using(var b=new Bitmap(card.Width,card.Height)){
+                            card.DrawToBitmap(b,card.ClientRectangle);
+                            b.Save("history.png",System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    Check(FindButton(card,"Continue").Enabled,"search replies");
+                    FindButton(card,"Continue").PerformClick();
+                };
+            });
+            Check(reopened.Turns[0][0]=="Private question" && !reopened.Matches(p),"reopen only with original provider");
+            using(var app=new Glance(plan)){
+                app.Review(null,card=>{
+                    card.TopMost=false;card.Opacity=0;
+                    card.Shown+=(s,e)=>{
+                        Check(card.Sidebar && FindButton(card,"Copy answer").Visible,"text-only conversation opens");
+                        card.Close();
+                    };
+                },reopened);
+            }
+            Archive.Configure(new HistoryOptions{Mode=2,Days=90});
+            Archive.Save(record,plan,sample,false);
+            Check(Archive.Read(record.FilePath).Picture==Convert.ToBase64String(sample),"optional encrypted crop");
+            Archive.Configure(new HistoryOptions{Mode=2,Days=90,Incognito=true});
+            Check(!Archive.Save(record,plan,sample,false),"global incognito");
+            File.SetLastWriteTimeUtc(record.FilePath,DateTime.UtcNow.AddDays(-91));
+            Archive.Prune();
+            Check(!File.Exists(record.FilePath),"expire old chat and crop");
+        }finally{
+            Archive.Clear();
+            File.Delete(Path.Combine(Archive.Folder,"preferences.json"));
+            Directory.Delete(Archive.Folder);Directory.Delete(themeFolder);
+        }
         foreach(var monitor in new[]{new Rectangle(0,0,1366,728),new Rectangle(-1920,0,1920,1040),
                                     new Rectangle(0,0,3440,1400),new Rectangle(0,0,3840,2080)}){
             int scale=monitor.Width==3840?2:1;

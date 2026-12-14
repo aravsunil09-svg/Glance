@@ -8,7 +8,7 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 OUT.mkdir(parents=True, exist_ok=True)
-VERSION = "1.2.0-beta.1"
+VERSION = "1.2.0-beta.2"
 
 
 def read(name):
@@ -50,12 +50,13 @@ Maintainer: Glance developers <glance@users.noreply.github.com>
 Section: utils
 Priority: optional
 Depends: python3 (>= 3.9), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, librsvg2-common, xdg-desktop-portal
-Recommends: libsecret-tools
+Recommends: libsecret-tools, python3-cryptography
 Description: Ask a vision model about a selected screen region
  GTK desktop screenshot assistant for X11 and Wayland.
 """
 files = {
     "./usr/bin/glance": b'#!/bin/sh\nexec /usr/bin/python3 -E -s /usr/lib/glance-overlay/glance.py "$@"\n',
+    "./usr/lib/glance-overlay/archive.py": read("archive.py"),
     "./usr/lib/glance-overlay/glance.py": read("glance.py"),
     "./usr/lib/glance-overlay/glance.svg": read("glance.svg"),
     "./usr/lib/glance-overlay/icons.json": read("icons.json"),
@@ -69,6 +70,6 @@ deb = b"!<arch>\n" + member("debian-binary", b"2.0\n")
 deb += member("control.tar.gz", archive({"./control": control.encode()}))
 deb += member("data.tar.gz", archive(files))
 (OUT / f"glance-overlay_{VERSION}_all.deb").write_bytes(deb)
-portable = {"glance/" + k: read(k) for k in ("glance.py", "core.py", "themes.py", "icons.json", "glance.svg", "test_core.py")}
+portable = {"glance/" + k: read(k) for k in ("glance.py", "archive.py", "core.py", "themes.py", "icons.json", "glance.svg", "test_core.py")}
 portable["glance/README.md"] = read("../README.md")
 (OUT / f"Glance-{VERSION}-linux.tar.gz").write_bytes(archive(portable))

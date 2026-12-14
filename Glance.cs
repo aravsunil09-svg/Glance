@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.1")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.2")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -70,6 +70,11 @@ class Glance : Form {
         capture=menu.Items.Add("Capture",null,(s,e)=>Snip());
         menu.Items.Add("Capture shortcut...",null,(s,e)=>Shortcut());
         menu.Items.Add("Themes...",null,(s,e)=>EditThemes());
+        menu.Items.Add("Chat history...",null,(s,e)=>{
+            if(busy)return;
+            busy=true;
+            try{ResumeChat(Archive.Browse(null,provider));}finally{busy=false;active=null;}
+        });
         menu.Items.Add("Settings...",null,(s,e)=>Configure());
         menu.Items.Add("Quit Glance",null,(s,e)=>Application.Exit());
         using(var b=new Bitmap(32,32)) {
@@ -83,7 +88,10 @@ class Glance : Form {
             DestroyIcon(h);
         }
         tray.MouseClick+=(s,e)=>TrayClick(e.Button);
-        Application.ApplicationExit+=(s,e)=>{hotkey.Stop(Handle);tray.Dispose();};
+        var expiry=new System.Windows.Forms.Timer{Interval=3600000};
+        Action prune=()=>{try{Archive.Prune();}catch(IOException){}catch(UnauthorizedAccessException){}};
+        prune();expiry.Tick+=(s,e)=>prune();expiry.Start();
+        Application.ApplicationExit+=(s,e)=>{expiry.Dispose();hotkey.Stop(Handle);tray.Dispose();};
         bool registered=hotkey.Bind(Handle,CaptureKey.Load(),false)==null;UpdateShortcut();
         try {provider=Provider.Load();} catch {MessageBox.Show("Could not read the saved connection. Please reconnect.");}
         if(!registered) MessageBox.Show("Shortcut in use. Click the tray icon to change the shortcut.");
@@ -220,9 +228,19 @@ class Glance : Form {
         busy=true;
         try { EditConnection(inspect); } finally {busy=false;}
     }
+    void ResumeChat(ChatRecord record){
+        if(record==null)return;
+        try{
+            using(var stream=record.Picture==null?null:new MemoryStream(Convert.FromBase64String(record.Picture)))
+            using(var crop=stream==null?null:new Bitmap(stream)){
+                if(Review(crop,null,record))BeginInvoke((Action)Snip);
+            }
+        }catch(Exception){MessageBox.Show("Could not reopen the saved conversation.");}
+    }
     void EditConnection(Action<Card> inspect=null) {
+        ChatRecord reopen=null;
         using(var choices=new NightMenu())
-        using(var c=new Card("Settings",498)) {
+        using(var c=new Card("Settings",550)) {
 
             c.LabelAt("Provider",24,90);
             var list=c.ActionButton("",24,114,432,false,-3);
@@ -252,6 +270,7 @@ class Glance : Form {
                 list.Text=Provider.Names[i];
                 foreach(Control item in new Control[]{urlLabel,url.Parent,modelLabel,model.Parent,keyLabel,key.Parent})item.Visible=i!=4;
                 keyInfo.Visible=plan.Visible=login.Visible=note.Visible=help.Visible=i==4;
+                keyLabel.Text=i==5?"Gemini API key   /   Google AI Studio":i==6?"Claude API key   /   Anthropic Console":"API key   /   optional for local models";
                 url.ReadOnly=i!=3;
                 url.Text=Provider.Urls[i];model.Text=Provider.Models[i];key.Clear();
             };
@@ -271,6 +290,10 @@ class Glance : Form {
             changeKey.Click+=(s,e)=>{Shortcut();refreshKey();};
             var save=c.ActionButton("Save",334,381,122,true);
             c.ActionButton("Quick actions",24,435,168,false).Click+=(s,e)=>EditActions(c);
+            c.ActionButton("Chat history",24,487,432,false).Click+=(s,e)=>{
+                var saved=Archive.Browse(c,provider);
+                if(saved!=null){reopen=saved;c.Close();}
+            };
             bool enabled=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,"Glance",null)!=null;
             bool startup=enabled;
             var boot=c.ActionButton("",201,435,255,false);
@@ -306,6 +329,14 @@ class Glance : Form {
             var previous=active;active=c;c.ShowDialog(previous);active=previous;
             }
         }
+        if(reopen!=null){
+            if(active!=null)active.Close();
+            BeginInvoke((Action)(()=>{
+                if(busy)return;
+                busy=true;
+                try{ResumeChat(reopen);}finally{busy=false;active=null;}
+            }));
+        }
     }
     async void Snip() {
         if(busy) {if(active!=null)active.Activate();return;}
@@ -328,11 +359,24 @@ class Glance : Form {
         } catch(Exception ex) {MessageBox.Show("Capture failed. "+ex.Message);}
         finally {busy=false;active=null;}
     }
-    internal bool Review(Bitmap image,Action<Card> inspect=null) {
+    internal bool Review(Bitmap image,Action<Card> inspect=null,ChatRecord reopened=null) {
         using(var c=new ReviewCard())
         using(var cancel=new CancellationTokenSource()) {
             active=c;
             var settings=c.ActionButton("Settings",372,18,38,false,-2);
+            var record=reopened??new ChatRecord();
+            var preferences=Archive.Options();
+            bool incognito=preferences.Incognito;
+            var privacy=c.ActionButton("",225,18,138,false);
+            Action showPrivacy=()=>{
+                preferences=Archive.Options();
+                if(preferences.Incognito)incognito=true;
+                privacy.Visible=preferences.Mode!=0 || incognito;
+                privacy.Enabled=!preferences.Incognito;
+                privacy.Text=incognito?"Incognito":preferences.Mode==2?"Save + crop":"Save text";
+            };
+            showPrivacy();
+            privacy.Click+=(s,e)=>{incognito=!incognito;showPrivacy();};
             var target=c.LabelAt("",24,91,false,280,24);
             Action refresh=()=>target.Text=provider==null?"Choose a connection in Settings":provider.Index==4?ChatPlan.Name:new Uri(provider.Url).Authority+"   /   "+provider.Model;
             refresh();
@@ -345,7 +389,7 @@ class Glance : Form {
             caption.Font=new Font(ThemeBook.Current.Liquid?"Segoe UI Semibold":"Consolas",c.Px(14),FontStyle.Bold,GraphicsUnit.Pixel);
             var hint=c.LabelAt("Sends immediately",241,265,false,215);
             hint.TextAlign=ContentAlignment.TopRight;
-            var size=c.LabelAt(image.Width+" × "+image.Height+" px",294,91,false,162);
+            var size=c.LabelAt(image==null?"Text only":image.Width+" × "+image.Height+" px",294,91,false,162);
             size.Font=new Font("Consolas",c.Px(14),GraphicsUnit.Pixel);size.TextAlign=ContentAlignment.TopRight;
             var prompt=c.Field(380,334,"Ask a custom question");
             var send=c.ActionButton("Send",366,380,90,true);
@@ -357,7 +401,8 @@ class Glance : Form {
             answer.Visible=false;
             using(var panel=new ReplyPanel(c,answer,prompt,send,copy,retake,target)){
             var actions=LoadActions();
-            var history=new System.Collections.Generic.List<string[]>();
+            var history=new System.Collections.Generic.List<string[]>(record.Turns);
+            if(history.Count>6)history.RemoveRange(0,history.Count-6);
             string last="";
             var shortcuts=new GlassButton[4];
             bool pending=false;
@@ -369,7 +414,7 @@ class Glance : Form {
                 send.Enabled=settings.Enabled=retake.Enabled=prompt.Enabled=false;
                 foreach(var shortcut in shortcuts)shortcut.Enabled=false;
                 status.Visible=copy.Visible=false;
-                settings.Visible=false;
+                settings.Visible=privacy.Visible=false;
                 foreach(var shortcut in shortcuts)shortcut.Visible=false;
                 preview.Visible=size.Visible=hint.Visible=caption.Visible=false;
                 panel.Open();
@@ -381,8 +426,8 @@ class Glance : Form {
                 answer.ScrollToCaret();
                 bool started=false;
                 try {
-                    byte[] bytes;
-                    using(var stream=new MemoryStream()){image.Save(stream,ImageFormat.Png);bytes=stream.ToArray();}
+                    byte[] bytes=null;
+                    if(image!=null)using(var stream=new MemoryStream()){image.Save(stream,ImageFormat.Png);bytes=stream.ToArray();}
                     var text=await provider.Ask(question,bytes,cancel.Token,history,chunk=>{
                         if(c.IsDisposed || cancel.IsCancellationRequested)return;
                         if(!started){panel.Status("Writing…");started=true;}
@@ -391,18 +436,23 @@ class Glance : Form {
                     if(cancel.IsCancellationRequested)return;
                     last=text;
                     history.Add(new[]{question,text});
+                    record.Turns.Add(new[]{question,text});
                     if(history.Count>6)history.RemoveAt(0);
-                    panel.Status("Complete");
+                    panel.Status(incognito?"Incognito":"Complete");
                     if(!started)panel.QueueText(text);
                     panel.Flush();
                     ((QuestionField)prompt).Hint="Ask a follow-up";
                     prompt.Clear();copy.Text="Copy answer";copy.Visible=true;
+                    if(!incognito && preferences.Enabled){
+                        try{Archive.Save(record,provider,bytes,false);}
+                        catch(Exception){panel.Status("Not saved");}
+                    }
                 } catch(Exception ex){
                     if(!c.IsDisposed && !cancel.IsCancellationRequested){
                         string error=ex is OperationCanceledException?"Request timed out.":ex is InvalidOperationException?ex.Message:"Request failed. Check your connection.";
                         panel.Discard();
                         if(history.Count==0){
-                            answer.Clear();panel.Restore();settings.Visible=true;
+                            answer.Clear();panel.Restore();settings.Visible=true;showPrivacy();
                             foreach(var shortcut in shortcuts)shortcut.Visible=true;
                             preview.Visible=size.Visible=hint.Visible=caption.Visible=status.Visible=true;
                             status.Text=error;
@@ -423,14 +473,26 @@ class Glance : Form {
                 shortcuts[i].Accent=i;
                 shortcuts[i].Click+=(s,e)=>submit(actions[index][1],actions[index][0]);
             }
-            settings.Click+=(s,e)=>{EditConnection();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++){
+            settings.Click+=(s,e)=>{EditConnection();if(c.IsDisposed || !c.Visible)return;showPrivacy();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++){
                     shortcuts[i].Text=actions[i][0];
                     shortcuts[i].Symbol=ActionIcon.Index(actions[i][2],i);shortcuts[i].Invalidate();
                 }};
             retake.Click+=(s,e)=>{c.DialogResult=DialogResult.Retry;};
             copy.Click+=(s,e)=>{try{Clipboard.SetText(last);copy.Text="Copied";}catch{copy.Text="Retry";}};
             c.FormClosing+=(s,e)=>cancel.Cancel();
-            c.Shown+=(s,e)=>prompt.Focus();
+            c.Shown+=(s,e)=>{
+                if(reopened!=null){
+                    settings.Visible=privacy.Visible=preview.Visible=size.Visible=hint.Visible=caption.Visible=status.Visible=false;
+                    foreach(var shortcut in shortcuts)shortcut.Visible=false;
+                    panel.Open();
+                    panel.Status(incognito?"Incognito":image==null?"Text only":"With crop");
+                    panel.QueueText(record.Transcript().TrimEnd());panel.Flush();
+                    last=history[history.Count-1][1];
+                    copy.Visible=true;
+                    ((QuestionField)prompt).Hint="Ask a follow-up";
+                }
+                prompt.Focus();
+            };
             c.AcceptButton=send;
             send.Click+=(s,e)=>submit(prompt.Text.Trim(),"Custom");
             if(inspect!=null)inspect(c);

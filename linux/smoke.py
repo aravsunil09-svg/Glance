@@ -6,6 +6,8 @@ import time
 import threading
 import cairo
 import core
+import archive
+from cryptography.fernet import Fernet
 import themes
 from glance import Glance, Gtk, GdkPixbuf, CSS, opaque_image, draw_selection
 
@@ -169,3 +171,34 @@ with tempfile.TemporaryDirectory() as directory:
         assert 1 < len(changes) < 100, changes
         print("GTK streaming sidebar placement and growth passed,", len(changes), "buffer changes")
     print("GTK one-click requests, duplicate protection and responses passed")
+
+    with patch.object(archive, "get_key", return_value=Fernet.generate_key()):
+        archive.configure(1, 7, False)
+        saved = {"turns": [["First prompt", "unique reply"]]}
+        archive.save(saved, app.connection, None)
+
+        def resume(dialog, search, results, button):
+            try:
+                search.set_text("UNIQUE")
+                assert results.get_active() == 0
+                button.clicked()
+            except Exception:
+                dialog.response(Gtk.ResponseType.CANCEL)
+                raise
+            return False
+
+        app.history_dialog(inspect=resume)
+        prompt = next(w for box in app.window.get_child().get_children() if isinstance(box, Gtk.Box)
+                      for w in box.get_children() if isinstance(w, Gtk.Entry))
+        prompt.set_text("Follow up")
+        with patch("core.ask", return_value="Second reply") as ask:
+            click("Send")
+            deadline = time.monotonic()+5
+            while app.pending and time.monotonic() < deadline:
+                Gtk.main_iteration_do(False)
+            assert ask.call_args.args[3] is None
+            assert ask.call_args.args[4][0][1] == "unique reply"
+            assert len(archive.read(saved["path"])["turns"]) == 2
+        archive.clear()
+        assert not archive.entries()[0]
+        print("GTK history search, resume, text-only follow-up and clear passed")

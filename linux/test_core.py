@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 import core
+import archive
+import time
 import themes
 
 
@@ -151,6 +153,50 @@ else:
         body = self.server.calls[0][1]
         self.assertTrue(body["stream"])
         self.assertEqual(body["messages"][1], {"role": "assistant", "content": "A"})
+
+    def test_history(self):
+        from cryptography.fernet import Fernet
+        with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "glance/settings"), \
+                patch.object(archive, "get_key", return_value=Fernet.generate_key()):
+            item = {"turns": [["sensitive", "reply"]]}
+            self.assertFalse(archive.save(item, self.config, b"test"))
+            self.assertFalse(archive.folder().exists())
+            archive.configure(1, 7, False)
+            self.assertFalse(archive.save(item, self.config, b"test", True))
+            archive.save(item, self.config, b"test")
+            path = item["path"]
+            self.assertNotIn(b"sensitive", path.read_bytes())
+            self.assertIsNone(archive.read(path)["image"])
+            archive.configure(2, 30, False)
+            archive.save(item, self.config, b"test")
+            self.assertEqual(archive.read(path)["image"], "dGVzdA==")
+            self.assertEqual(len(archive.entries()[0]), 1)
+            archive.configure(2, 90, True)
+            self.assertFalse(archive.save(item, self.config, b"test"))
+            os.utime(path, (time.time()-91*86400,)*2)
+            archive.prune()
+            self.assertFalse(path.exists())
+            with patch.object(archive, "get_key", side_effect=OSError()):
+                with self.assertRaises(ValueError):
+                    archive.configure(1, 7, False)
+
+    def test_hosted_vision(self):
+        for name in ("Google Gemini", "Anthropic Claude"):
+            provider = [name, *core.PRESETS[name]]
+            with self.assertRaises(ValueError):
+                core.ask(provider, "", "test", b"image")
+            with patch("core.request.build_opener") as opener:
+                response = opener.return_value.open.return_value.__enter__.return_value
+                response.read.return_value = self.server.body
+                core.ask(provider, "dummy", "test", b"image")
+                req = opener.return_value.open.call_args.args[0]
+                self.assertEqual(req.full_url, provider[1])
+                self.assertIn(b"image_url", req.data)
+                self.assertEqual(req.get_header("Authorization"), "Bearer dummy")
+                core.ask(provider, "dummy", "again", None, [["test", "sample"]])
+                req = opener.return_value.open.call_args.args[0]
+                self.assertNotIn(b"image_url", req.data)
+                self.assertIn(b"sample", req.data)
 
     def test_legacy_actions(self):
         with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "settings"):
