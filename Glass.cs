@@ -190,6 +190,7 @@ sealed class OpaquePreview : Form {
 
 // Buffer the native child windows together when the reply and footer move.
 sealed class ReviewCard : Card {
+    internal Action<int> StartAction;
     public ReviewCard():base("Glance",502){}
     protected override CreateParams CreateParams{
         get{
@@ -673,8 +674,8 @@ class CaptureKey {
     public static uint Mods(Keys k){
         return (uint)(0x4000 | ((k&Keys.Control)!=0?2:0) | ((k&Keys.Shift)!=0?4:0) | ((k&Keys.Alt)!=0?1:0));
     }
-    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
-    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
+    [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(IntPtr hwnd,int id);
     public void Stop(IntPtr window){if(Id!=0)UnregisterHotKey(window,Id);Id=0;}
     public string Bind(IntPtr window,Keys key,bool save){
         if(!Valid(key))return "Use Ctrl, Shift or Alt with a letter, digit or Space, or use F1–F11.";

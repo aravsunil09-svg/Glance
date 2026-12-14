@@ -6,57 +6,113 @@ using System.Text.RegularExpressions;
 using System.Linq;
 using System.Collections.Generic;
 
+// Reuse registrations on a swap. Reserve every new key before releasing any old one.
+sealed class ActionKeys {
+    readonly Dictionary<Keys,int> ids=new Dictionary<Keys,int>();
+    Keys[] slots=new Keys[4];
+    int next=100;
+    internal Card Editor;
+    internal int Slot(int id){
+        int value;
+        for(int i=0;i<4;i++)if(ids.TryGetValue(slots[i],out value) && value==id)return i;
+        return -1;
+    }
+    internal void Stop(IntPtr hwnd){
+        foreach(int id in ids.Values)CaptureKey.UnregisterHotKey(hwnd,id);
+        ids.Clear();
+    }
+    internal string Apply(IntPtr hwnd,Keys[] keys,bool save){
+        if(!Bindings.Valid(keys,Keys.None))return "Select a unique shortcut for each action.";
+        var added=new Dictionary<Keys,int>();
+        bool committed=false;
+        try{
+            foreach(var key in keys.Take(4)){
+                if(key==Keys.None || ids.ContainsKey(key) || added.ContainsKey(key))continue;
+                if(next>=0xBFFF)next=100;
+                while(ids.ContainsValue(next))next++;
+                if(!CaptureKey.RegisterHotKey(hwnd,next,CaptureKey.Mods(key),(uint)(key&Keys.KeyCode)))
+                    return CaptureKey.Display(key)+" is in use. Choose another shortcut.";
+                added.Add(key,next++);
+            }
+            if(save)Bindings.Save(keys);
+            foreach(var key in ids.Keys.Except(keys.Take(4)).ToArray()){
+                CaptureKey.UnregisterHotKey(hwnd,ids[key]);ids.Remove(key);
+            }
+            foreach(var pair in added)ids.Add(pair.Key,pair.Value);
+            slots=keys.Take(4).ToArray();
+            committed=true;
+            return null;
+        }catch(Exception){return "Could not save action shortcuts.";}
+        finally{if(!committed)foreach(int id in added.Values)CaptureKey.UnregisterHotKey(hwnd,id);}
+    }
+    internal bool Record(int slot){
+        if(Editor==null || Editor.Recording==null)return false;
+        return Editor.Recording(slots[slot]);
+    }
+}
+
 static class Bindings {
     static string PathName {get{return Path.Combine(Path.GetDirectoryName(Provider.FileName),"bindings.txt");}}
     internal static Keys[] Defaults(){
-        return new[]{Keys.Alt|Keys.D1,Keys.Alt|Keys.D2,Keys.Alt|Keys.D3,Keys.Alt|Keys.D4,
+        return new[]{Keys.None,Keys.None,Keys.None,Keys.None,
                      Keys.Control|Keys.R,Keys.Control|Keys.Shift|Keys.C};
     }
     internal static bool Valid(Keys[] keys,Keys capture){
-        return keys.Length==6 && keys.Distinct().Count()==6 && !keys.Contains(capture) && keys.All(CaptureKey.Valid);
+        var set=keys.Where(k=>k!=Keys.None).ToArray();
+        return keys.Length==6 && keys[4]!=Keys.None && keys[5]!=Keys.None &&
+            set.Distinct().Count()==set.Length && !set.Contains(capture) && set.All(CaptureKey.Valid);
+    }
+    internal static string Storage {get{return Path.ChangeExtension(PathName,"v2.txt");}}
+    internal static void Save(Keys[] keys){
+        Directory.CreateDirectory(Path.GetDirectoryName(Storage));
+        File.WriteAllLines(Storage,keys.Select(k=>((int)k).ToString()));
     }
     internal static Keys[] Load(){
         try{
-            var list=File.ReadAllLines(PathName).Select(s=>(Keys)int.Parse(s)).ToArray();
+            bool legacy=!File.Exists(Storage);
+            var list=File.ReadAllLines(legacy?PathName:Storage).Select(s=>(Keys)int.Parse(s)).ToArray();
+            // Old bindings were local only. Never promote them to global captures.
+            if(legacy)Array.Clear(list,0,4);
             if(Valid(list,Keys.None))return list;
         }catch(Exception){}
         return Defaults();
     }
-    internal static void Edit(Card owner,Keys capture){
-        using(var c=new Card("Overlay shortcuts",520)){
+    internal static void Edit(Card owner,Keys capture,ActionKeys globalKeys,IntPtr hwnd){
+        using(var c=new Card("Action shortcuts",578)){
+            c.LabelAt("Drag to select. Release to send the chosen action.\nRetake and Copy work inside Glance.",24,87,false,432,52);
             var keys=Load();
             var labels=Glance.LoadActions().Select(a=>a[0]).Concat(new[]{"Retake","Copy answer"}).ToArray();
             var buttons=new GlassButton[6];
-            var note=c.LabelAt("Choose a button, then press a shortcut.",24,398,false,432,48);
-            var save=c.ActionButton("Save",320,457,136,true);
+            var note=c.LabelAt("Choose a button, then press a shortcut.",24,456,false,432,48);
+            var save=c.ActionButton("Save",320,515,136,true);
             Action refresh=()=>{
                 c.Recording=null;
-                for(int j=0;j<6;j++)buttons[j].Text=CaptureKey.Display(keys[j]);
+                for(int j=0;j<6;j++)buttons[j].Text=keys[j]==Keys.None?"Not bound":CaptureKey.Display(keys[j]);
                 save.Enabled=Valid(keys,capture);
-                note.Text=save.Enabled?"Shortcuts work inside the capture and reply windows.":"Choose unique keys, different from Capture.";
+                note.Text=save.Enabled?"Press Backspace while recording to clear an action.":"Choose unique keys, different from Capture.";
             };
             for(int i=0;i<6;i++){
                 int j=i;
-                c.LabelAt(labels[i],24,99+i*50,false,164);
-                buttons[i]=c.ActionButton("",194,91+i*50,262,false);
+                c.LabelAt(labels[i],24,157+i*50,false,164);
+                buttons[i]=c.ActionButton("",194,149+i*50,262,false);
                 buttons[i].Click+=(s,e)=>{
                     refresh();save.Enabled=false;buttons[j].Text="Press keys…";
                     c.Recording=k=>{
                         if(k==Keys.Escape){refresh();return true;}
+                        if(k==Keys.Back && j<4){keys[j]=Keys.None;refresh();return true;}
                         if(!CaptureKey.Valid(k)){note.Text="Use a modifier with a letter or digit, or F1–F11.";return true;}
                         keys[j]=k;refresh();return true;
                     };
                 };
             }
-            c.ActionButton("Reset defaults",24,457,165,false).Click+=(s,e)=>{keys=Defaults();refresh();};
+            c.ActionButton("Reset defaults",24,515,165,false).Click+=(s,e)=>{keys=Defaults();refresh();};
             save.Click+=(s,e)=>{
-                try{
-                    Directory.CreateDirectory(Path.GetDirectoryName(PathName));
-                    File.WriteAllLines(PathName,keys.Select(k=>((int)k).ToString()));
-                    c.Close();
-                }catch(Exception){note.Text="Could not save shortcuts.";}
+                string error=globalKeys.Apply(hwnd,keys,true);
+                if(error!=null){note.Text=error;return;}
+                c.Close();
             };
-            refresh();c.ShowDialog(owner);
+            refresh();globalKeys.Editor=c;
+            try{c.ShowDialog(owner);}finally{globalKeys.Editor=null;}
         }
     }
 }

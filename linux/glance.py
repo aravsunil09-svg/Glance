@@ -187,7 +187,8 @@ def expire_history():
 
 
 class Glance:
-    def __init__(self):
+    def __init__(self, action=None):
+        self.preset = core.actions()[action] if action is not None else None
         expire_history()
         GLib.timeout_add_seconds(3600, expire_history)
         self.window = Gtk.Window(title="Glance")
@@ -233,6 +234,36 @@ class Glance:
             self.settings(self.window.destroy)
 
     dispatch = None
+
+    def action_shortcuts(self, rebind):
+        dialog = Gtk.Dialog(title="Action shortcuts", transient_for=self.window, modal=True)
+        panel = dialog.get_content_area()
+        panel.set_spacing(10)
+        panel.set_border_width(16)
+        label(panel, "Copy a command and bind it in your desktop keyboard settings. Drag to send the crop immediately.")
+        command = ("glance" if os.path.abspath(__file__) == "/usr/lib/glance-overlay/glance.py"
+                   else "/usr/bin/python3 " + GLib.shell_quote(os.path.abspath(__file__)))
+        def copy(value):
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clipboard.set_text(value, -1)
+            clipboard.store()
+            note.set_text("Copied. Paste into a custom desktop shortcut.")
+        for i, (name, _, _) in enumerate(core.actions(), 1):
+            line = add(panel, row())
+            label(line, name)
+            value = command + " --action " + str(i)
+            entry = add(line, Gtk.Entry(text=value, editable=False), True)
+            entry.set_tooltip_text(value)
+            button(line, "Copy", lambda v=value: copy(v))
+        note = label(panel, "Esc cancels selection without sending.")
+        button(panel, "In-window shortcuts", self.shortcuts)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.add_button("Keyboard settings", Gtk.ResponseType.OK)
+        dialog.show_all()
+        open_settings = dialog.run() == Gtk.ResponseType.OK
+        dialog.destroy()
+        if open_settings:
+            rebind()
 
     def shortcuts(self):
         dialog = Gtk.Dialog(title="Overlay shortcuts", transient_for=self.window, modal=True)
@@ -697,7 +728,7 @@ class Glance:
         button(options, "Quick actions", self.edit_actions)
         button(options, "History", self.history_dialog)
         tools = add(box, row())
-        button(tools, "Overlay shortcuts", self.shortcuts)
+        button(tools, "Action shortcuts", lambda: self.action_shortcuts(rebind))
         button(tools, "Updates", lambda: updates.settings(self.window))
         footer = add(box, row())
         button(footer, "Capture shortcut", rebind)
@@ -768,7 +799,8 @@ class Glance:
         area = monitor.get_workarea()
         shown = opaque_image(resize(image, min(1500, area.width - 100), max(120, area.height - 220)))
         w, h = shown.get_width(), shown.get_height()
-        box = self.page("Drag to select  ·  Esc to cancel", max(w + 36, 380))
+        title = self.preset[0] + "  ·  Drag to send  ·  Esc to cancel" if self.preset else "Drag to select  ·  Esc to cancel"
+        box = self.page(title, max(w + 36, 380))
         canvas = add(box, Gtk.DrawingArea())
         canvas.set_size_request(w, h)
         canvas.set_halign(Gtk.Align.CENTER)
@@ -798,7 +830,7 @@ class Glance:
                                           image.get_width(), image.get_height(), w, h)
                 start = end = None
                 if bounds:
-                    self.review(image.new_subpixbuf(*bounds).copy())
+                    self.review(image.new_subpixbuf(*bounds).copy(), preset=self.preset)
                 else:
                     canvas.queue_draw()
 
@@ -808,7 +840,8 @@ class Glance:
         canvas.connect("button-release-event", release)
         actions = add(box, row())
         retake = button(actions, "Retake", self.capture)
-        button(actions, "Use entire preview", lambda: self.review(image), True)
+        if not self.preset:
+            button(actions, "Use entire preview", lambda: self.review(image), True)
         self.window.show_all()
         canvas.get_window().set_cursor(Gdk.Cursor.new_from_name(screen, "crosshair"))
 
@@ -960,7 +993,7 @@ class Glance:
         loader.close()
         return loader.get_pixbuf()
 
-    def review(self, image, reopened=None):
+    def review(self, image, reopened=None, preset=None):
         box = self.page()
         self.image = image
         label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
@@ -1220,7 +1253,10 @@ class Glance:
             copy_button.show()
             done.show()
             prompt.set_placeholder_text("Ask a follow-up")
-        prompt.grab_focus()
+        if preset and image and not reopened:
+            send(preset[1])
+        else:
+            prompt.grab_focus()
 
 
 def tray():
@@ -1248,7 +1284,14 @@ def tray():
 
 if __name__ == "__main__":
     GLib.set_prgname("glance")
-    app = tray() if "--startup" in sys.argv else Glance()
+    import argparse
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--action", type=int, choices=range(1, 5), help="Select a crop and send it to quick action 1–4")
+    for option in ("--settings", "--history", "--startup"):
+        mode.add_argument(option, action="store_true")
+    args = parser.parse_args()
+    app = tray() if args.startup else Glance(None if args.action is None else args.action - 1)
     updates.daily()
     GLib.timeout_add_seconds(3600, updates.daily)
     Gtk.main()

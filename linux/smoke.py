@@ -101,9 +101,14 @@ with tempfile.TemporaryDirectory() as directory:
     assert core.actions()[3] == ["Tasks", "List tasks.\nKeep dates.", "Checklist"]
     print("GTK action icon editor and persistence passed")
     for name, question, _ in core.actions():
-        app.review(image)
         with patch("core.ask", return_value="OK") as ask:
-            assert app.dispatch(bindings()[[a[0] for a in core.actions()].index(name)])
+            i = [a[0] for a in core.actions()].index(name)
+            if i == 3:
+                app.review(image, preset=core.actions()[i])
+                assert app.pending
+            else:
+                app.review(image)
+                assert app.dispatch(bindings()[i])
             click(name)
             deadline = time.monotonic() + 5
             while app.pending and time.monotonic() < deadline:

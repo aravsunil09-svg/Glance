@@ -210,6 +210,8 @@ class Tests {
         server.Stop();
         Application.EnableVisualStyles();
         var keys=Bindings.Defaults();
+        keys[0]=Keys.Control|Keys.Alt|Keys.Space;
+        keys[1]=Keys.Control|Keys.Alt|Keys.G;
         Check(Bindings.Valid(keys,CaptureKey.Default) && !Bindings.Valid(keys,keys[0]),"overlay shortcut conflicts");
         keys[3]=keys[1];
         Check(!Bindings.Valid(keys,CaptureKey.Default),"reject duplicate shortcuts");
@@ -225,7 +227,7 @@ class Tests {
         bool rejected=false;
         try{ThemeEditor.Decode(exported.Replace("#111F2C","invalid"));}catch(Exception){rejected=true;}
         Check(rejected,"invalid palette rejected");
-        Check(Updates.Newer("v9.0.0") && !Updates.Newer("v1.3.0") && !Updates.Newer("v9.0.0-beta.1"),"stable updates only");
+        Check(!Updates.Newer("v1.3.1") && Updates.Newer("v9.0.0") && !Updates.Newer("v1.3.0") && !Updates.Newer("v9.0.0-beta.1"),"stable updates only");
         string digest="sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         Check(Updates.Verified(Encoding.UTF8.GetBytes("abc"),digest) && !Updates.Verified(new byte[]{1},digest),"verify update bytes");
         string tempUpdate=Path.GetTempFileName();
@@ -255,6 +257,18 @@ class Tests {
                     Check(chosen.Bind(form.Handle,first,true)==null && CaptureKey.Load()==first,"save and reload shortcut");
                     Check(blocker.Bind(other.Handle,second,false)==null && chosen.Bind(form.Handle,second,true)!=null &&
                         chosen.Current==first && CaptureKey.Load()==first,"conflict retains old shortcut");
+                    var global=new ActionKeys();
+                    var actions=Bindings.Defaults();
+                    actions[0]=Keys.Alt|Keys.Control|Keys.Shift|Keys.F6;
+                    Check(global.Apply(form.Handle,actions,true)==null && global.Slot(100)==0 &&
+                        Bindings.Load()[0]==actions[0],"register global action and reload");
+                    actions[1]=second;
+                    Check(global.Apply(form.Handle,actions,true)!=null && global.Slot(100)==0 &&
+                        Bindings.Load()[1]==Keys.None,"retain actions on global conflict");
+                    actions[1]=actions[0];actions[0]=Keys.None;
+                    Check(global.Apply(form.Handle,actions,true)==null && global.Slot(100)==1,"remap global action slot");
+                    global.Stop(form.Handle);
+                    File.Delete(Bindings.Storage);
                     blocker.Stop(other.Handle);
                     Check(chosen.Bind(form.Handle,second,true)==null && CaptureKey.Load()==second,"rebind without restarting");
                 }finally{
@@ -492,13 +506,17 @@ class Tests {
                         var start=DateTime.UtcNow;
                         card.Shown+=(s,e)=>{
                             var preview=(OpaquePreview)Array.Find(card.OwnedForms,f=>f is OpaquePreview);
+                            if(name=="Explain"){
+                                Check(!preview.Visible && card.Sidebar && !FindButton(card,name).Visible,"global action skips preview and sends on selection");
+                                timer.Start();return;
+                            }
                             Check(preview!=null && preview.Visible && preview.Opacity==1,"fully opaque preview");
                             var pos=preview.Location;
                             card.Left+=14;
                             Check(preview.Left==pos.X+14,"preview follows card");
                             var btn=FindButton(card,name);
-                            if(name=="Explain")CheckButtons(card);
-                            if(name=="Explain" && Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
+                            if(name=="Read text")CheckButtons(card);
+                            if(name=="Read text" && Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
                                 using(var b=new Bitmap(card.Width,card.Height)){
                                     card.DrawToBitmap(b,card.ClientRectangle);
                                     b.Save("preview.png",System.Drawing.Imaging.ImageFormat.Png);
@@ -506,8 +524,7 @@ class Tests {
                             }
                             if(name=="Send")foreach(Control item in card.Controls)
                                 if(item is Panel)foreach(Control child in item.Controls)if(child is TextBox)child.Text="test question";
-                            if(name=="Explain")Check(card.Recording(Keys.Alt|Keys.D1),"overlay shortcut dispatch");
-                            else btn.PerformClick();
+                            btn.PerformClick();
                             btn.PerformClick();
                             Check(!preview.Visible,"preview hides when sending");
                             var area=Screen.FromControl(card).WorkingArea;
@@ -548,7 +565,7 @@ class Tests {
                             }
                             if(done || (DateTime.UtcNow-start).TotalSeconds>8){timer.Stop();card.Close();}
                         };
-                    });
+                    },preset:name=="Explain"?Glance.LoadActions()[0]:null);
                 }
                 Check(done && File.ReadAllText(tally)==(name=="Explain"?"xx":"x"),"overlay requests "+name);
                 Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",null);

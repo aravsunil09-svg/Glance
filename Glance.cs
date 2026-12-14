@@ -6,8 +6,9 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
 class Glance : Form {
+    readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
     void UpdateShortcut(){
@@ -39,7 +40,7 @@ class Glance : Form {
             };
             reset.Click+=(s,e)=>{pending=CaptureKey.Default;stop();note.Text="Click Save to restore the default.";};
             save.Click+=(s,e)=>{
-                if(Array.IndexOf(Bindings.Load(),pending)>=0){note.Text="Already used by an overlay shortcut.";return;}
+                if(Array.IndexOf(Bindings.Load(),pending)>=0){note.Text="Already used by an action shortcut.";return;}
                 string error=hotkey.Bind(Handle,pending,true);
                 if(error!=null){note.Text=error;return;}
                 UpdateShortcut();c.Close();
@@ -92,15 +93,30 @@ class Glance : Form {
         var expiry=new System.Windows.Forms.Timer{Interval=3600000};
         Action prune=()=>{try{Archive.Prune();}catch(IOException){}catch(UnauthorizedAccessException){}};
         prune();expiry.Tick+=(s,e)=>prune();expiry.Start();
-        Application.ApplicationExit+=(s,e)=>{expiry.Dispose();hotkey.Stop(Handle);tray.Dispose();};
+        Application.ApplicationExit+=(s,e)=>{expiry.Dispose();hotkey.Stop(Handle);actionKeys.Stop(Handle);tray.Dispose();};
         bool registered=hotkey.Bind(Handle,CaptureKey.Load(),false)==null;UpdateShortcut();
         try {provider=Provider.Load();} catch {MessageBox.Show("Could not read the saved connection. Please reconnect.");}
         if(!registered) MessageBox.Show("Shortcut in use. Click the tray icon to change the shortcut.");
         Updates.Start(tray);
+        string issue=actionKeys.Apply(Handle,Bindings.Load(),false);
+        if(issue!=null)tray.ShowBalloonTip(6000,"Action shortcuts inactive",issue+" Open Settings → Action shortcuts.",ToolTipIcon.Warning);
         if(provider==null) BeginInvoke((Action)Welcome);
     }
     protected override void WndProc(ref System.Windows.Forms.Message m) {
-        if(m.Msg==0x312) { if(!busy && m.WParam.ToInt32()==hotkey.Id)BeginInvoke((Action)Snip); return; }
+        if(m.Msg==0x312){
+            int id=m.WParam.ToInt32();
+            int slot=actionKeys.Slot(id);
+            if(slot>=0 && actionKeys.Record(slot))return;
+            if(id==hotkey.Id && actionKeys.Editor!=null && actionKeys.Editor.Recording!=null){
+                actionKeys.Editor.Recording(hotkey.Current);return;
+            }
+            if(!busy && (slot>=0 || id==hotkey.Id))BeginInvoke((Action)(()=>Snip(slot)));
+            else if(slot>=0 && active is ReviewCard){
+                var review=(ReviewCard)active;
+                if(review.Visible && review.Enabled && review.StartAction!=null)review.StartAction(slot);
+            }
+            return;
+        }
         base.WndProc(ref m);
     }
     internal void TrayClick(MouseButtons button,Action<Card> inspect=null){
@@ -268,7 +284,7 @@ class Glance : Form {
             using(var lifetime=new CancellationTokenSource()){
             c.FormClosing+=(s,e)=>lifetime.Cancel();
             var check=c.ActionButton("Check model",295,487,161,false);
-            c.ActionButton("Overlay shortcuts",24,539,211,false).Click+=(s,e)=>Bindings.Edit(c,CaptureKey.Load());
+            c.ActionButton("Action shortcuts",24,539,211,false).Click+=(s,e)=>Bindings.Edit(c,CaptureKey.Load(),actionKeys,Handle);
             c.ActionButton("Updates",245,539,211,false).Click+=(s,e)=>Updates.Settings(c);
             var chats=c.ActionButton("Chat history",24,487,432,false);
             Action<int> select=i=>{
@@ -359,28 +375,31 @@ class Glance : Form {
             }));
         }
     }
-    async void Snip() {
+    void Snip(){Snip(-1);}
+    async void Snip(int slot) {
         if(busy) {if(active!=null)active.Activate();return;}
         busy=true;
         try {
+            if(slot>=0 && provider==null){EditConnection();if(provider==null)return;}
+            var preset=slot<0?null:LoadActions()[slot];
             bool again;
             do {
                 again=false;active=null;
                 await System.Threading.Tasks.Task.Delay(180);
-                using(var selector=new Selector()) {
+                using(var selector=new Selector(preset==null?null:preset[0])) {
                     active=selector;
                     if(selector.ShowDialog()!=DialogResult.OK) return;
                     using(var image=selector.Crop()) {
                         selector.Dispose();
                         active=null;
-                        again=Review(image);
+                        again=Review(image,preset:preset);
                     }
                 }
             } while(again);
         } catch(Exception ex) {MessageBox.Show("Capture failed. "+ex.Message);}
         finally {busy=false;active=null;}
     }
-    internal bool Review(Bitmap image,Action<Card> inspect=null,ChatRecord reopened=null) {
+    internal bool Review(Bitmap image,Action<Card> inspect=null,ChatRecord reopened=null,string[] preset=null) {
         using(var c=new ReviewCard())
         using(var cancel=new CancellationTokenSource()) {
             active=c;
@@ -495,12 +514,17 @@ class Glance : Form {
                 shortcuts[i].Accent=i;
                 shortcuts[i].Click+=(s,e)=>submit(actions[index][1],actions[index][0]);
             }
+            int nextSlot=-1;
+            c.StartAction=next=>{
+                if(pending || prompt.TextLength!=0)return;
+                nextSlot=next;
+                c.DialogResult=DialogResult.Cancel;
+            };
             var bindings=Bindings.Load();
             c.Recording=key=>{
                 int i=Array.IndexOf(bindings,key);
-                if(i<0 || pending)return false;
-                if(i<4 && shortcuts[i].Visible)shortcuts[i].PerformClick();
-                else if(i==4 && retake.Visible)retake.PerformClick();
+                if(i<4 || pending)return false;
+                if(i==4 && retake.Visible)retake.PerformClick();
                 else if(i==5 && copy.Visible)copy.PerformClick();
                 else return false;
                 return true;
@@ -512,8 +536,17 @@ class Glance : Form {
             retake.Click+=(s,e)=>{c.DialogResult=DialogResult.Retry;};
             copy.Click+=(s,e)=>{try{Clipboard.SetText(last);copy.Text="Copied";}catch{copy.Text="Retry";}};
             c.FormClosing+=(s,e)=>cancel.Cancel();
+            if(preset!=null && image!=null && reopened==null){
+                // Prepare the sidebar before the form becomes visible, avoiding a preview flash.
+                c.Load+=(s,e)=>{
+                    settings.Visible=privacy.Visible=preview.Visible=size.Visible=hint.Visible=caption.Visible=status.Visible=false;
+                    foreach(var shortcut in shortcuts)shortcut.Visible=false;
+                    panel.Open();
+                };
+            }
             c.Shown+=(s,e)=>{
-                if(reopened!=null){
+                if(preset!=null && image!=null && reopened==null)submit(preset[1],preset[0]);
+                else if(reopened!=null){
                     settings.Visible=privacy.Visible=preview.Visible=size.Visible=hint.Visible=caption.Visible=status.Visible=false;
                     foreach(var shortcut in shortcuts)shortcut.Visible=false;
                     panel.Open();
@@ -532,7 +565,9 @@ class Glance : Form {
             c.AcceptButton=send;
             send.Click+=(s,e)=>submit(prompt.Text.Trim(),"Custom");
             if(inspect!=null)inspect(c);
-            return c.ShowDialog()==DialogResult.Retry;
+            bool retry=c.ShowDialog()==DialogResult.Retry;
+            if(nextSlot>=0)BeginInvoke((Action)(()=>Snip(nextSlot)));
+            return retry;
             }
         }
     }
@@ -542,7 +577,9 @@ class Selector : Form {
     Point anchor;
     Rectangle region;
     bool dragging;
-    public Selector(){
+    readonly string instruction;
+    public Selector(string label=null){
+        instruction=label==null?"Drag to select    /    Esc to cancel":label+"   /   Drag to send   /   Esc to cancel";
         var r=SystemInformation.VirtualScreen;
         FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         AutoScaleMode=AutoScaleMode.None;ShowInTaskbar=false;TopMost=true;DoubleBuffered=true;
@@ -586,14 +623,14 @@ class Selector : Form {
         DrawSelection(g,frame,dragging?region:Rectangle.Empty);
         if(!dragging){
             var area=RectangleToClient(Screen.FromPoint(Cursor.Position).WorkingArea);
-            var box=new Rectangle(area.Left+area.Width/2-165,area.Top+32,330,42);
+            var box=new Rectangle(area.Left+area.Width/2-210,area.Top+32,420,42);
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using(var bg=new SolidBrush(Color.FromArgb(243,Card.Surface)))
             using(var edge=new Pen(Card.Sky))
             using(var shape=Card.Round(box.X,box.Y,box.Width,box.Height,20)){
                 g.FillPath(bg,shape);g.DrawPath(edge,shape);
             }
-            TextRenderer.DrawText(g,"Drag to select    /    Esc to cancel",SystemFonts.MessageBoxFont,box,Palette.Visible(Card.Sky,Card.Surface),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g,instruction,SystemFonts.MessageBoxFont,box,Palette.Visible(Card.Sky,Card.Surface),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
         }
     }
 }
