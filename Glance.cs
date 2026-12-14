@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -317,8 +317,10 @@ class Glance : Form {
             var status=c.LabelAt("Esc to dismiss",24,441,false,312,57);
             var retake=c.ActionButton("Retake",349,437,107,false);
             var copy=c.ActionButton("Copy answer",24,437,148,true);copy.Visible=false;
-            var answer=c.Add(new TextBox {Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical},24,121,432,246);
+            var answer=c.Add(new RichTextBox {Multiline=true,ReadOnly=true,DetectUrls=false,BorderStyle=BorderStyle.None,
+                WordWrap=true,ScrollBars=RichTextBoxScrollBars.Vertical,Font=new Font("Segoe UI",c.Px(16),GraphicsUnit.Pixel)},24,121,432,246);
             answer.Visible=false;
+            using(var panel=new ReplyPanel(c,answer,prompt,send,copy,retake,target)){
             var actions=LoadActions();
             var history=new System.Collections.Generic.List<string[]>();
             string last="";
@@ -332,26 +334,31 @@ class Glance : Form {
                 send.Enabled=settings.Enabled=retake.Enabled=prompt.Enabled=false;
                 foreach(var shortcut in shortcuts)shortcut.Enabled=false;
                 status.Visible=copy.Visible=false;
-                answer.Visible=true;answer.BringToFront();
+                settings.Visible=false;
                 foreach(var shortcut in shortcuts)shortcut.Visible=false;
                 preview.Visible=size.Visible=hint.Visible=caption.Visible=false;
-                string previous=history.Count==0?"":answer.Text;
-                string prefix=previous+(previous.Length==0?"":"\r\n\r\n")+question+"\r\n\r\n";
-                answer.Text=prefix+"Waiting for a reply…";
+                panel.Open();
+                string previous=answer.Rtf;
+                answer.Select(answer.TextLength,0);
+                answer.SelectionColor=Palette.Visible(Card.Sky,Card.Surface);
+                answer.SelectedText=(history.Count==0?"":"\n\n")+question+"\n\n";
+                answer.SelectionColor=Palette.TextOn(Card.Surface);
+                answer.ScrollToCaret();
                 bool started=false;
                 try {
                     byte[] bytes;
                     using(var stream=new MemoryStream()){image.Save(stream,ImageFormat.Png);bytes=stream.ToArray();}
                     var text=await provider.Ask(question,bytes,cancel.Token,history,chunk=>{
                         if(c.IsDisposed || cancel.IsCancellationRequested)return;
-                        if(!started){answer.Text=prefix;started=true;}
-                        answer.AppendText(chunk);
+                        if(!started){panel.Status("Writing…");started=true;}
+                        answer.AppendText(chunk);answer.ScrollToCaret();
                     });
                     if(cancel.IsCancellationRequested)return;
                     last=text;
                     history.Add(new[]{question,text});
                     if(history.Count>6)history.RemoveAt(0);
-                    answer.Text=prefix+text;
+                    if(!started)answer.AppendText(text);
+                    panel.Status("Complete");
                     answer.SelectionStart=answer.TextLength;answer.ScrollToCaret();
                     ((QuestionField)prompt).Hint="Ask a follow-up";
                     prompt.Clear();copy.Text="Copy answer";copy.Visible=true;
@@ -359,11 +366,11 @@ class Glance : Form {
                     if(!c.IsDisposed && !cancel.IsCancellationRequested){
                         string error=ex is OperationCanceledException?"Request timed out.":ex is InvalidOperationException?ex.Message:"Request failed. Check your connection.";
                         if(history.Count==0){
-                            answer.Visible=false;
+                            answer.Clear();panel.Restore();settings.Visible=true;
                             foreach(var shortcut in shortcuts)shortcut.Visible=true;
                             preview.Visible=size.Visible=hint.Visible=caption.Visible=status.Visible=true;
                             status.Text=error;
-                        }else{answer.Text=previous;copy.Visible=true;MessageBox.Show(c,error);}
+                        }else{answer.Rtf=previous;panel.Status("Retry");copy.Visible=true;MessageBox.Show(c,error);}
                     }
                 } finally {
                     pending=false;
@@ -388,6 +395,7 @@ class Glance : Form {
             send.Click+=(s,e)=>submit(prompt.Text.Trim(),"Custom");
             if(inspect!=null)inspect(c);
             return c.ShowDialog()==DialogResult.Retry;
+            }
         }
     }
 }

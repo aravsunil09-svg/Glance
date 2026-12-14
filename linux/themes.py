@@ -107,6 +107,7 @@ def css(theme):
         background: {surface}; color: {fg}; border: none;
         border-radius: 10px; padding: 9px 12px; box-shadow: none; text-shadow: none;
     }}
+    .glass textview.reply, .glass textview.reply text {{ font: 16px sans-serif; padding: 0; background: {surface}; }}
     .glass button:hover, .glass button:focus {{ background: {mix(surface,fg,.09)}; }}
     .glass button.primary {{ background: {primary}; color: {text_on(primary)}; font-weight: bold; }}
     .glass button.primary:hover {{ background: {mix(primary,text_on(primary),.09)}; }}

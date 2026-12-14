@@ -101,4 +101,22 @@ with tempfile.TemporaryDirectory() as directory:
                 Gtk.main_iteration_do(False)
             assert ask.call_args.args[4] == ((question, "OK"),)
             assert "Done" in [b.get_label() for b in buttons(app.window)]
+    app.review(image)
+    def stream(connection, key, question, png, history, update):
+        for _ in range(12):
+            update("A long reply that should expand the panel.\n" * 8)
+        return "Finished"
+
+    with patch("core.ask", side_effect=stream):
+        click("Explain")
+        area = app.window.get_display().get_monitor_at_window(app.window.get_window()).get_workarea()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and (app.pending or app.window.get_size()[1] != area.height-32):
+            Gtk.main_iteration_do(False)
+            time.sleep(.002)
+        width, height = app.window.get_size()
+        assert height == area.height-32, (width, height, area.height)
+        assert width == area.width//2-32, (width, area.width)
+        assert app.window.get_position()[0] == area.x + area.width-width-16
+        print("GTK streaming sidebar placement and growth passed")
     print("GTK one-click requests, duplicate protection and responses passed")

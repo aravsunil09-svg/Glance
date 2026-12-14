@@ -250,6 +250,7 @@ class Tests {
                         card.TopMost=false;
                         card.Location=new Point(-20000,-20000);
                         bool followed=false;
+                        int initialHeight=0;
                         var start=DateTime.UtcNow;
                         card.Shown+=(s,e)=>{
                             var preview=(OpaquePreview)Array.Find(card.OwnedForms,f=>f is OpaquePreview);
@@ -270,11 +271,28 @@ class Tests {
                             btn.PerformClick();
                             btn.PerformClick();
                             Check(!preview.Visible,"preview hides when sending");
+                            var area=Screen.FromControl(card).WorkingArea;
+                            Check(card.Sidebar && card.Right==area.Right-card.Px(16) && card.Top==area.Top+card.Px(16),"sidebar anchored right");
+                            initialHeight=card.Height;
                             timer.Start();
                         };
                         timer.Tick+=(s,e)=>{
                             done=FindButton(card,"Copy answer").Visible;
+                            if(done && name=="Debug"){
+                                RichTextBox view=null;
+                                foreach(Control child in card.Controls)if(child is RichTextBox)view=(RichTextBox)child;
+                                if(view.TextLength<500){
+                                    for(int i=0;i<90;i++)view.AppendText("\nThis is a longer streamed response.");
+                                    return;
+                                }
+                                int limit=Screen.FromControl(card).WorkingArea.Height-2*card.Px(16);
+                                if(card.Height<limit && (DateTime.UtcNow-start).TotalSeconds<5)return;
+                                Check(card.Height>initialHeight && card.Height==limit,"reply grows to work area and stops");
+                                Check(FindButton(card,"Send").Bottom<card.Height,"follow-up stays visible");
+                            }
                             if(done && !followed && name=="Explain"){
+                                foreach(Control child in card.Controls)if(child is RichTextBox)
+                                    Check(child.Visible && child.Text.Contains("mock plan reply"),"streamed text visible");
                                 followed=true;
                                 foreach(Control item in card.Controls)if(item is Panel)
                                     foreach(Control child in item.Controls)if(child is TextBox)child.Text="More";

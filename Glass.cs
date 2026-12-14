@@ -182,6 +182,17 @@ class Card : Form {
     public static Color FocusFill {get{return Palette.Mix(Surface,Palette.TextOn(Surface),.055);}}
     public static Color[] Accents {get{return new[]{Coral,Sky,ThemeBook.Current[4],ThemeBook.Current[5]};}}
     bool liquid;
+    internal readonly GlassButton CloseButton;
+    internal bool Sidebar;
+    internal void ResizePanel(Rectangle bounds,bool sidebar){
+        if(Bounds==bounds && Sidebar==sidebar)return;
+        Sidebar=sidebar;
+        if(backdrop!=null){backdrop.Dispose();backdrop=null;}
+        Bounds=bounds;
+        ShapeWindow();
+        CloseButton.Left=Width-Px(61);
+        Invalidate(true);
+    }
     readonly Font glassTitle,regularTitle;
     void ShapeWindow(){
         liquid=ThemeBook.Current.Liquid;
@@ -237,7 +248,7 @@ class Card : Form {
         Opacity=ThemeBook.Current.Opacity/100.0;
         var heading=LabelAt(title,54,20,true);heading.MouseDown+=DragHeader;
         MouseDown+=DragHeader;
-        var close=ActionButton("Close",419,18,38,false,-4);
+        var close=CloseButton=ActionButton("Close",419,18,38,false,-4);
         close.AccessibleName="Close";tips.SetToolTip(close,"Close (Esc)");
         close.Click+=(s,e)=>Close();
     }
@@ -377,12 +388,17 @@ class Card : Form {
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.Clear(Ink);
                 if(liquid)GlassBackground(g);
+                if(Sidebar){
+                    using(var face=Round(Px(22),Px(119),Width-Px(44),Height-Px(237),Px(12)))
+                    using(var fill=new SolidBrush(Surface))g.FillPath(fill,face);
+                }
                 g.ScaleTransform(scale,scale);
                 var sky=g.Save();
                 g.SetClip(new Rectangle(0,0,480,76));
-                if(ThemeBook.Current.Skyline)PaintSky(g);
+                if(!Sidebar && ThemeBook.Current.Skyline)PaintSky(g);
                 g.Restore(sky);
-                if(!liquid)using(var line=new Pen(Palette.Mix(Ink,Sky,.22)))g.DrawLine(line,22,76,458,76);
+                if(Sidebar || !liquid)using(var line=new Pen(Palette.Mix(Ink,Sky,.22)))
+                    g.DrawLine(line,22,76,Width/scale-22,76);
                 g.TranslateTransform(34,37);
                 GlassButton.Icon(g,4,Palette.Visible(Coral,Ink));
                 g.ResetTransform();
@@ -422,6 +438,77 @@ class Card : Form {
         if(icon==-2){button.AccessibleName=text;tips.SetToolTip(button,text);}
         return button;
     }
+}
+
+// Measure wrapped text independently from the viewport. Resize at most once
+// per tick even if the provider has already delivered several fragments.
+sealed class ReplyPanel : IDisposable {
+    readonly Card card;
+    readonly RichTextBox text;
+    readonly Control prompt,send,copy,retake,target;
+    readonly Label state;
+    readonly Timer timer=new Timer{Interval=25};
+    readonly Rectangle[] initial;
+    readonly Control[] controls;
+    Rectangle home,area;
+    int goal;
+    public ReplyPanel(Card card,RichTextBox text,TextBox input,Control send,Control copy,Control retake,Control target){
+        this.card=card;this.text=text;this.prompt=input.Parent;
+        this.send=send;this.copy=copy;this.retake=retake;this.target=target;
+        controls=new[]{prompt,input,send,copy,retake,target};
+        initial=Array.ConvertAll(controls,v=>v.Bounds);
+        state=card.LabelAt("",0,25,false,138,25);
+        state.TextAlign=ContentAlignment.MiddleRight;
+        state.ForeColor=Palette.Visible(Card.Sky,Card.Ink);
+        state.Visible=false;
+        text.ContentsResized+=(s,e)=>{
+            if(!card.Sidebar)return;
+            int next=Math.Min(area.Height,card.Px(266)+e.NewRectangle.Height);
+            if(next>goal){goal=next;timer.Start();}
+        };
+        timer.Tick+=(s,e)=>{
+            int height=Math.Min(goal,card.Height+Math.Max(card.Px(6),(goal-card.Height)/3));
+            if(height>card.Height)Layout(height);
+            if(height>=goal)timer.Stop();
+        };
+    }
+    public static Rectangle Dock(Rectangle screen,int inset,int minWidth){
+        int width=Math.Min(screen.Width-inset*2,Math.Max(minWidth,screen.Width/2-inset*2));
+        return new Rectangle(screen.Right-inset-width,screen.Top+inset,width,screen.Height-2*inset);
+    }
+    public void Open(){
+        state.Text="Thinking…";
+        if(card.Sidebar)return;
+        home=card.Bounds;
+        area=Dock(Screen.FromControl(card).WorkingArea,card.Px(16),card.Px(398));
+        goal=Math.Min(area.Height,card.Px(320));
+        text.BackColor=Card.Surface;text.ForeColor=Palette.TextOn(Card.Surface);
+        Layout(goal);
+        state.Visible=true;
+        text.Visible=true;text.BringToFront();
+    }
+    public void Status(string value){state.Text=value;}
+    void Layout(int height){
+        int w=area.Width,margin=card.Px(24);
+        card.SuspendLayout();
+        card.ResizePanel(new Rectangle(area.Location,new Size(w,height)),true);
+        state.Left=w-card.Px(76)-state.Width;
+        target.Width=w-2*margin;
+        text.SetBounds(card.Px(36),card.Px(130),w-card.Px(72),height-card.Px(260));
+        send.Location=new Point(w-margin-send.Width,height-card.Px(108));
+        prompt.Top=send.Top;prompt.Width=send.Left-margin-card.Px(10);
+        prompt.Controls[0].Width=prompt.Width-card.Px(22);
+        copy.Top=retake.Top=height-card.Px(57);
+        retake.Left=w-margin-retake.Width;
+        card.ResumeLayout();
+    }
+    public void Restore(){
+        timer.Stop();
+        state.Visible=text.Visible=false;
+        card.ResizePanel(home,false);
+        for(int i=0;i<controls.Length;i++)controls[i].Bounds=initial[i];
+    }
+    public void Dispose(){timer.Dispose();}
 }
 
 class CaptureKey {

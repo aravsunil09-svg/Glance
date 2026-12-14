@@ -178,6 +178,7 @@ class Glance:
 
     def page(self, title="Glance", width=480):
         self.window.hide()
+        self.window.set_position(Gtk.WindowPosition.CENTER)
         old = self.window.get_child()
         if old:
             old.destroy()
@@ -570,16 +571,65 @@ class Glance:
         choices = add(box, row())
         choices.set_homogeneous(True)
         scroll = add(box, Gtk.ScrolledWindow(), True)
-        scroll.set_size_request(440, 280)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_size_request(340, 76)
         view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                            left_margin=12, right_margin=12, top_margin=12)
+                            left_margin=8, right_margin=8, top_margin=8, bottom_margin=8, pixels_below_lines=3)
         scroll.add(view)
         buf = view.get_buffer()
 
-        def append(chunk):
-            if not core.closing.is_set():
+        question_style = buf.create_tag("question", foreground=themes.visible(
+            self.theme["Colors"][3], self.theme["Colors"][1]), weight=600)
+        view.get_style_context().add_class("reply")
+        dock = None
+        growing = False
+
+        def open_panel():
+            nonlocal dock
+            if dock:
+                return
+            screen = self.window.get_display()
+            monitor = screen.get_monitor_at_window(self.window.get_window())
+            area = monitor.get_workarea()
+            width = min(area.width - 32, max(398, area.width // 2 - 32))
+            top = area.y + 16
+            left = area.x + area.width - width - 16
+            height = min(320, area.height - 32)
+            dock = [width, height, area.height - 32]
+            self.window.set_position(Gtk.WindowPosition.NONE)
+            self.window.resize(width, height)
+            self.window.move(left, top)
+
+        def grow():
+            nonlocal growing
+            if not dock or core.closing.is_set() or box != self.window.get_child():
+                growing = False
+                return False
+            width, height, limit = dock
+            end = buf.get_end_iter()
+            rect = view.get_iter_location(end)
+            chrome = self.window.get_size()[1] - scroll.get_allocated_height()
+            desired = min(limit, chrome + rect.y + rect.height + 32)
+            if desired > height:
+                dock[1] = min(desired, height + max(6, (desired-height)//3))
+                self.window.resize(width, dock[1])
+            view.scroll_to_iter(end, 0, False, 0, 0)
+            growing = dock[1] < desired
+            return growing
+
+        def append(chunk, question=False):
+            nonlocal growing
+            if core.closing.is_set() or not dock:
+                return
+            if question:
+                buf.insert_with_tags(buf.get_end_iter(), chunk, question_style)
+            else:
+                if self.pending:
+                    status.set_text("Writing…")
                 buf.insert(buf.get_end_iter(), chunk)
-                view.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
+            if not growing:
+                growing = True
+                GLib.timeout_add(25, grow)
 
         compose = add(box, row())
         prompt = add(compose, Gtk.Entry(placeholder_text="Ask a custom question"), True)
@@ -615,7 +665,7 @@ class Glance:
             self.pending = True
             for widget in (actions, choices, compose):
                 widget.set_sensitive(False)
-            status.set_text("Waiting for a reply…   Esc to dismiss")
+            status.set_text("Thinking…")
             ok, png = image.save_to_bufferv("png", [], [])
             if not ok:
                 self.pending = False
@@ -626,8 +676,9 @@ class Glance:
             for widget in (preview, hint, choices, connection):
                 widget.hide()
             scroll.show()
+            open_panel()
             before = buf.get_char_count()
-            append(("\n\n" if history else "") + question + "\n\n")
+            append(("\n\n" if history else "") + question + "\n\n", True)
             streamed = []
 
             def delta(chunk):
@@ -635,6 +686,7 @@ class Glance:
                 GLib.idle_add(append, chunk)
 
             def finish(answer, failure):
+                nonlocal dock
                 if core.closing.is_set():
                     return
                 self.pending = False
@@ -643,7 +695,10 @@ class Glance:
                 if failure:
                     buf.delete(buf.get_iter_at_offset(before), buf.get_end_iter())
                     if not history:
+                        dock = None
                         scroll.hide()
+                        self.window.set_position(Gtk.WindowPosition.CENTER)
+                        self.window.resize(480, 1)
                         for widget in (preview, hint, choices, connection):
                             widget.show()
                     status.set_text(failure)
@@ -655,7 +710,7 @@ class Glance:
                 prompt.set_text("")
                 prompt.set_placeholder_text("Ask a follow-up")
                 prompt.grab_focus()
-                status.set_text("Esc to dismiss")
+                status.set_text("Complete")
                 copy_button.set_label("Copy")
                 copy_button.show()
                 done.show()
