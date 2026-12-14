@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.2.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -55,13 +55,22 @@ class Glance : Form {
     Provider provider;
     Form active;
     bool busy;
-    [STAThread] static void Main() {
+    [STAThread] static void Main(string[] args) {
+        bool updated=args.Length==2 && args[0]=="--after-update";
+        if(updated && !Updates.WaitForPrevious(args[1]))return;
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Application.EnableVisualStyles();
         System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
         using(var mutex=new Mutex(false,@"Local\Glance.ScreenAssistant")) {
-            if(!mutex.WaitOne(0)) { MessageBox.Show("Glance is running. Click the tray icon."); return; }
-            using(var app=new Glance()) Application.Run();
+            try{
+                if(!mutex.WaitOne(0)){
+                    if(!updated)MessageBox.Show("Glance is running. Click the tray icon.");
+                    return;
+                }
+            }catch(AbandonedMutexException){} // Ownership transfers if a previous instance crashed.
+            try{
+                using(var app=new Glance())Application.Run();
+            }finally{mutex.ReleaseMutex();}
         }
     }
     internal Glance(Provider testProvider){provider=testProvider;}
@@ -97,7 +106,7 @@ class Glance : Form {
         bool registered=hotkey.Bind(Handle,CaptureKey.Load(),false)==null;UpdateShortcut();
         try {provider=Provider.Load();} catch {MessageBox.Show("Could not read the saved connection. Please reconnect.");}
         if(!registered) MessageBox.Show("Shortcut in use. Click the tray icon to change the shortcut.");
-        Updates.Start(tray);
+        Updates.Start(tray,()=>!busy);
         string issue=actionKeys.Apply(Handle,Bindings.Load(),false);
         if(issue!=null)tray.ShowBalloonTip(6000,"Action shortcuts inactive",issue+" Open Settings → Action shortcuts.",ToolTipIcon.Warning);
         if(provider==null) BeginInvoke((Action)Welcome);
@@ -285,7 +294,7 @@ class Glance : Form {
             c.FormClosing+=(s,e)=>lifetime.Cancel();
             var check=c.ActionButton("Check model",295,487,161,false);
             c.ActionButton("Action shortcuts",24,539,211,false).Click+=(s,e)=>Bindings.Edit(c,CaptureKey.Load(),actionKeys,Handle);
-            c.ActionButton("Updates",245,539,211,false).Click+=(s,e)=>Updates.Settings(c);
+            var updates=c.ActionButton("Updates",245,539,211,false);
             var chats=c.ActionButton("Chat history",24,487,432,false);
             Action<int> select=i=>{
                 check.Visible=i==5;
@@ -333,6 +342,12 @@ class Glance : Form {
             };
             bool enabled=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,"Glance",null)!=null;
             bool startup=enabled;
+            // A manual update can close clean tray settings. Never discard a capture or edits.
+            bool fromTray=active==null;
+            int initialProvider=selected;
+            string initialUrl=url.Text,initialModel=model.Text,initialKey=key.Text;
+            updates.Click+=(s,e)=>Updates.Settings(c,()=>fromTray && save.Enabled && startup==enabled &&
+                selected==initialProvider && url.Text==initialUrl && model.Text==initialModel && key.Text==initialKey);
             var boot=c.ActionButton("",201,435,255,false);
             Action showBoot=()=>boot.Text="Launch at sign-in   /   "+(startup?"On":"Off");
             showBoot();

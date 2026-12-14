@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -15,6 +16,44 @@ static class Updates {
     static string ready;
     static NotifyIcon icon;
     static System.Windows.Forms.Timer clock;
+    static Func<bool> idle,cleanSettings;
+
+    // The replacement must wait before acquiring the single-instance mutex,
+    // registering hotkeys or removing the old, still locked executable.
+    internal static bool WaitForPrevious(string value){
+        int pid;
+        if(!int.TryParse(value,out pid) || pid<=0 || pid==Process.GetCurrentProcess().Id)return false;
+        try{
+            using(var previous=Process.GetProcessById(pid))return previous.WaitForExit(30000);
+        }catch(ArgumentException){return true;} // Already exited.
+        catch(InvalidOperationException){return true;}
+        catch(System.ComponentModel.Win32Exception){return false;}
+    }
+    internal static bool Launch(string path,string digest){
+        try{
+            using(var stream=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                if(stream.Length>8388608 || !Verified(File.ReadAllBytes(path),digest))return false;
+                using(var current=Process.GetCurrentProcess())
+                using(var child=Process.Start(new ProcessStartInfo(path,"--after-update "+current.Id){
+                    UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(path)
+                }))return child!=null;
+            }
+        }catch(Exception){return false;}
+    }
+    internal static void ScheduleRestart(string path,string digest,Func<bool> canRestart){
+        var restart=new Timer{Interval=500};
+        restart.Tick+=(s,e)=>{
+            if(!canRestart())return;
+            restart.Dispose();
+            if(Launch(path,digest)){
+                Application.Exit();
+                return;
+            }
+            ready="Automatic restart failed. Please reopen Glance.";
+            if(icon!=null)icon.ShowBalloonTip(6000,"Glance update",ready,ToolTipIcon.Warning);
+        };
+        restart.Start();
+    }
 
     internal static bool Newer(string tag){
         Version v;
@@ -76,9 +115,11 @@ static class Updates {
                 var data=await http.GetByteArrayAsync("https://github.com/"+Repo+"/releases/download/"+tag+"/Glance.exe");
                 if(!Verified(data,file.digest))return "Could not verify the download. Update cancelled.";
                 if(automatic && !File.Exists(Flag))return "Automatic updates are off.";
-                try{Install(Application.ExecutablePath,data);}
+                string path=Application.ExecutablePath;
+                try{Install(path,data);}
                 catch(Exception){return "Could not replace Glance. Download it from GitHub Releases.";}
-                ready=tag+" installed. Quit and reopen Glance to use it.";
+                ready=tag+" installed. Glance will restart automatically when idle.";
+                ScheduleRestart(path,file.digest,()=>idle() || (cleanSettings!=null && cleanSettings()));
                 if(automatic && icon!=null)icon.ShowBalloonTip(5000,"Glance updated",ready,ToolTipIcon.Info);
                 return ready;
             }
@@ -93,7 +134,8 @@ static class Updates {
             await Check(true);
         }catch(Exception){}
     }
-    internal static void Start(NotifyIcon tray){
+    internal static void Start(NotifyIcon tray,Func<bool> isIdle){
+        idle=isIdle;
         icon=tray;
         Cleanup(Application.ExecutablePath);
         clock=new System.Windows.Forms.Timer{Interval=3600000};
@@ -105,10 +147,10 @@ static class Updates {
         Application.Idle-=FirstIdle;
         Daily();
     }
-    internal static void Settings(Card owner){
+    internal static void Settings(Card owner,Func<bool> canClose){
         using(var c=new Card("Updates",336)){
             c.LabelAt("Glance "+Current.ToString(3)+"   /   Stable releases",24,88);
-            c.LabelAt("Automatically check GitHub daily and install verified updates for the next launch.",24,126,false,432,58);
+            c.LabelAt("Check GitHub daily. Glance restarts automatically after installing a verified update.",24,126,false,432,58);
             var toggle=c.ActionButton("",24,192,213,false);
             var check=c.ActionButton("Update now",248,192,208,true);
             var info=c.LabelAt(ready??"",24,248,false,432,73);
@@ -131,7 +173,8 @@ static class Updates {
                 var result=await Check(false);
                 if(!c.IsDisposed){info.Text=result;check.Enabled=true;}
             };
-            c.ShowDialog(owner);
+            cleanSettings=()=>c.Visible && c.Enabled && canClose();
+            try{c.ShowDialog(owner);}finally{cleanSettings=null;}
         }
     }
 }

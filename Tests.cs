@@ -117,6 +117,31 @@ class Tests {
     [STAThread] static void Main(string[] args){
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         if(args.Length>0){
+            if(args[0]=="--after-update"){
+                if(args.Length==2 && Updates.WaitForPrevious(args[1]))
+                    File.WriteAllText(Application.ExecutablePath+".started","ok");
+                return;
+            }
+            if(args[0]=="--restart-probe"){
+                string path=Application.ExecutablePath;
+                var data=File.ReadAllBytes(path);
+                string probeDigest;
+                using(var sha=System.Security.Cryptography.SHA256.Create())
+                    probeDigest="sha256:"+BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant();
+                Updates.Install(path,data);
+                if(Updates.Launch(path,"bad probeDigest"))throw new Exception("Launched unverified update");
+                using(var owner=new Form{Opacity=0,ShowInTaskbar=false})
+                using(var modal=new Form{Opacity=0,ShowInTaskbar=false}){
+                    owner.Shown+=(s,e)=>modal.ShowDialog(owner);
+                    int ticks=0;
+                    modal.Shown+=(s,e)=>Updates.ScheduleRestart(path,probeDigest,()=>++ticks>=2);
+                    Application.Run(owner);
+                    if(ticks!=2)throw new Exception("Restart interrupted active work");
+                    Thread.Sleep(300);
+                    if(File.Exists(path+".started"))throw new Exception("Replacement did not wait");
+                }
+                return;
+            }
             if(args[0]=="login"){
                 Console.Error.WriteLine("Logged in using ChatGPT");
                 return;
@@ -227,7 +252,25 @@ class Tests {
         bool rejected=false;
         try{ThemeEditor.Decode(exported.Replace("#111F2C","invalid"));}catch(Exception){rejected=true;}
         Check(rejected,"invalid palette rejected");
-        Check(!Updates.Newer("v1.3.1") && Updates.Newer("v9.0.0") && !Updates.Newer("v1.3.0") && !Updates.Newer("v9.0.0-beta.1"),"stable updates only");
+        string probeFolder=Path.Combine(Path.GetTempPath(),"Glance update "+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(probeFolder);
+        string probe=Path.Combine(probeFolder,"Restart test.exe");
+        File.Copy(Application.ExecutablePath,probe);
+        using(var before=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(probe,"--restart-probe"){
+            UseShellExecute=false,CreateNoWindow=true
+        })){
+            Check(before.WaitForExit(15000) && before.ExitCode==0,"update defers while busy and exits through nested modal dialogs");
+        }
+        Check(SpinWait.SpinUntil(()=>File.Exists(probe+".started"),10000),"updated process resumes after previous exit");
+        Updates.Cleanup(probe);
+        File.Delete(probe+".started");
+        for(int attempt=0;attempt<100;attempt++){
+            try{File.Delete(probe);break;}
+            catch(IOException){Thread.Sleep(50);}
+            catch(UnauthorizedAccessException){Thread.Sleep(50);}
+        }
+        Directory.Delete(probeFolder);
+        Check(!Updates.Newer("v1.3.2") && Updates.Newer("v9.0.0") && !Updates.Newer("v1.3.0") && !Updates.Newer("v9.0.0-beta.1"),"stable updates only");
         string digest="sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         Check(Updates.Verified(Encoding.UTF8.GetBytes("abc"),digest) && !Updates.Verified(new byte[]{1},digest),"verify update bytes");
         string tempUpdate=Path.GetTempFileName();
