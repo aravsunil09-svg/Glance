@@ -3,6 +3,7 @@ import base64
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -140,6 +141,43 @@ def startup(enabled=None):
                     f'Exec=/usr/bin/python3 -E -s "{quoted}" --startup\n')
 
 
+def gemini_error(code, detail):
+    # Avoid displaying raw provider messages, which can contain private data.
+    prefix = f"Gemini HTTP {code}. "
+    message = detail.lower()
+    if code == 429:
+        return prefix + "Check this model's quota in AI Studio or try again later."
+    if code == 401 or any(reason in message for reason in ("api_key_invalid", "api key not valid", "api_key_expired")):
+        return prefix + "Paste a valid AI Studio key without a Bearer prefix."
+    if "free tier" in message or "location is not supported" in message:
+        return prefix + "Check regional availability and project tier in AI Studio."
+    if code == 403:
+        return prefix + "Check key restrictions and Gemini API access in AI Studio."
+    if code == 404:
+        return prefix + "Model unavailable. Check the model ID in AI Studio."
+    if code == 400:
+        return prefix + "Check the model ID, API key and image format."
+    if code >= 500:
+        return prefix + "Google service unavailable. Retry later."
+    return prefix + "Check your Google AI Studio project."
+
+
+def check_gemini(model, key):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", model):
+        return "Enter just the model ID, without models/ or a URL."
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", key):
+        return "Paste the API key from Google AI Studio without a Bearer prefix."
+    req = request.Request("https://generativelanguage.googleapis.com/v1beta/models/" + model)
+    req.add_unredirected_header("x-goog-api-key", key)
+    try:
+        with request.build_opener(NoRedirect()).open(req, timeout=15) as response:
+            if not json.load(response).get("name"):
+                return "Google did not return a model. Check the model ID."
+    except error.HTTPError as exc:
+        return gemini_error(exc.code, exc.read(16384).decode("utf8", "replace"))
+    return "Google accepted the key and found the model. Generation quota was not tested."
+
+
 def ask(connection, key, prompt, png, history=(), update=None):
     name, url, model = connection
     validate(*connection)
@@ -191,6 +229,8 @@ def ask(connection, key, prompt, png, history=(), update=None):
             raise ValueError
         return text
     except error.HTTPError as exc:
+        if name == "Google Gemini":
+            raise ValueError(gemini_error(exc.code, exc.read(16384).decode("utf8", "replace"))) from None
         raise ValueError(f"HTTP {exc.code}. Check your access, model and quota.") from None
     except (OSError, error.URLError):
         raise ValueError("Cannot reach the model. Check the endpoint and network.") from None
@@ -265,7 +305,7 @@ def stream_plan(process, prompt, png, update):
         process.stdin.flush()
 
     send(id=1, method="initialize", params={"clientInfo": {
-        "name": "glance", "title": "Glance", "version": "1.2.0-beta.3"}})
+        "name": "glance", "title": "Glance", "version": "1.2.0"}})
     chunks = []
     for line in process.stdout:
         event = json.loads(line)

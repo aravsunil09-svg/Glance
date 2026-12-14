@@ -491,8 +491,32 @@ class Glance:
         add(plan, Gtk.LinkButton.new_with_label("https://developers.openai.com/codex/cli/", "Get Codex CLI"))
         note = label(box, "The shortcut starts a new session each time.")
 
+        def check_model():
+            if provider.get_active_text() != "Google Gemini":
+                return
+            values = model.get_text().strip(), key.get_text().strip()
+            box.set_sensitive(False)
+            note.set_text("Checking model…")
+
+            def finish(result):
+                if not core.closing.is_set():
+                    box.set_sensitive(True)
+                    note.set_text(result)
+
+            def worker():
+                try:
+                    result = core.check_gemini(*values)
+                except Exception:
+                    result = "Could not reach the Gemini API. Check your network and try again."
+                GLib.idle_add(finish, result)
+            threading.Thread(target=worker, daemon=True).start()
+
+        check = button(fields, "Check model", check_model)
+        check.set_no_show_all(True)
+
         def change(*_):
             name = provider.get_active_text()
+            check.set_visible(name == "Google Gemini")
             for section, visible in ((fields, name != core.PLAN), (plan, name == core.PLAN)):
                 section.set_no_show_all(not visible)
                 if visible:

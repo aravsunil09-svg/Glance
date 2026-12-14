@@ -72,6 +72,7 @@ class Tests {
                         card.TopMost=false;card.Opacity=0;card.Location=new Point(-20000,-20000);
                         card.Shown+=(s,e)=>{
                             CheckLayout(card);
+                            if(FindButton(card,"Check model").Visible!=(id==5))throw new Exception("Wrong provider for model lookup");
                             if(id==3)CheckFieldEdges(card,theme==4 && scale==1 && Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1");
                             seen++;card.Close();
                         };
@@ -322,6 +323,14 @@ class Tests {
                       saved[1][1]==old[1][1],"custom action label, prompt and icon saved separately");
             }
         }finally{File.Delete(actionPath);Directory.Delete(themeFolder);}
+        using(var lookup=Provider.ModelLookup(Provider.Models[5],"dummy-key")){
+            Check(lookup.Method.Method=="GET" && lookup.Content==null &&
+                  lookup.RequestUri.AbsoluteUri=="https://generativelanguage.googleapis.com/v1beta/models/"+Provider.Models[5] &&
+                  lookup.Headers.Contains("x-goog-api-key"),"Gemini model lookup sends no screenshot or prompt");
+        }
+        Check(Provider.GeminiError(429,"dummy-key").Contains("quota") &&
+              !Provider.GeminiError(400,"API_KEY_INVALID dummy-key").Contains("dummy-key") &&
+              Provider.GeminiError(404,"").Contains("Model"),"Gemini error categories and key privacy");
         foreach(int id in new[]{5,6}){
             var preset=new Provider{Index=id,Model=Provider.Models[id],Url=Provider.Urls[id],Key="fake"};
             preset.Validate();

@@ -180,6 +180,21 @@ else:
                 with self.assertRaises(ValueError):
                     archive.configure(1, 7, False)
 
+    def test_gemini_check(self):
+        with patch("core.request.build_opener") as opener:
+            self.assertIn("model ID", core.check_gemini("../invalid", "dummy"))
+            self.assertIn("without", core.check_gemini("model", "Bearer key"))
+            opener.assert_not_called()
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.read.return_value = b'{"name":"models/demo"}'
+            self.assertIn("accepted", core.check_gemini("demo", "dummy-key"))
+            req = opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.full_url, "https://generativelanguage.googleapis.com/v1beta/models/demo")
+            self.assertIsNone(req.data)
+            self.assertEqual(req.get_header("X-goog-api-key"), "dummy-key")
+        self.assertIn("quota", core.gemini_error(429, ""))
+        self.assertNotIn("dummy-key", core.gemini_error(400, "API_KEY_INVALID dummy-key"))
+
     def test_hosted_vision(self):
         for name in ("Google Gemini", "Anthropic Claude"):
             provider = [name, *core.PRESETS[name]]

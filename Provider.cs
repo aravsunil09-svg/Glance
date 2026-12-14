@@ -36,6 +36,43 @@ public class Provider {
         if (String.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Enter a vision model ID.");
         if ((Index<2 || Index>=5) && String.IsNullOrWhiteSpace(Key)) throw new ArgumentException("Enter your provider API key.");
     }
+    // Report actionable categories, never raw provider errors (which can echo secrets).
+    internal static string GeminiError(int code,string detail){
+        string prefix="Gemini HTTP "+code+". ";
+        string message=(detail??"").ToLowerInvariant();
+        if(code==429)return prefix+"Check this model's quota in AI Studio or try again later.";
+        if(code==401 || message.Contains("api_key_invalid") || message.Contains("api key not valid") || message.Contains("api_key_expired"))
+            return prefix+"Paste a valid AI Studio key without a Bearer prefix.";
+        if(message.Contains("free tier") || message.Contains("location is not supported"))
+            return prefix+"Check regional availability and project tier in AI Studio.";
+        if(code==403)return prefix+"Check key restrictions and Gemini API access in AI Studio.";
+        if(code==404)return prefix+"Model unavailable. Check the model ID in AI Studio.";
+        if(code==400)return prefix+"Check the model ID, API key and image format.";
+        if(code>=500)return prefix+"Google service unavailable. Retry later.";
+        return prefix+"Check your Google AI Studio project.";
+    }
+    internal static HttpRequestMessage ModelLookup(string model,string key){
+        if(!System.Text.RegularExpressions.Regex.IsMatch(model,@"\A[a-zA-Z0-9][a-zA-Z0-9._-]*\z"))
+            throw new ArgumentException("Enter just the model ID, without models/ or a URL.");
+        if(!System.Text.RegularExpressions.Regex.IsMatch(key,@"\A[A-Za-z0-9_-]+\z"))
+            throw new ArgumentException("Paste the API key from Google AI Studio without a Bearer prefix.");
+        var req=new HttpRequestMessage(HttpMethod.Get,"https://generativelanguage.googleapis.com/v1beta/models/"+model);
+        req.Headers.Add("x-goog-api-key",key);
+        return req;
+    }
+    internal static async Task<string> CheckGemini(string model,string key,CancellationToken token){
+        using(var req=ModelLookup(model,key))
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using(var response=await Client.SendAsync(req,timeout.Token)){
+                var body=await response.Content.ReadAsStringAsync();
+                if(!response.IsSuccessStatusCode)return GeminiError((int)response.StatusCode,body);
+                var info=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(body);
+                if(info==null || !info.ContainsKey("name"))return "Google did not return a model. Check the model ID.";
+                return "Google accepted the key and found the model. Generation quota was not tested.";
+            }
+        }
+    }
     public void Save() {
         Validate();
         Directory.CreateDirectory(Path.GetDirectoryName(FileName));
@@ -82,6 +119,7 @@ public class Provider {
             using (timeout.Token.Register(()=>res.Dispose())) {
                 if (!res.IsSuccessStatusCode) {
                     int code=(int)res.StatusCode;
+                    if(Index==5)throw new InvalidOperationException(GeminiError(code,await res.Content.ReadAsStringAsync()));
                     throw new InvalidOperationException("HTTP "+code+"  "+(code==401 || code==403 ? "Check your API key and model access." : code==429 ? "Rate limit reached. Check quota or retry later." : "Check the endpoint, vision model ID and image size."));
                 }
                 if(res.Content.Headers.ContentType!=null && String.Equals(res.Content.Headers.ContentType.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase)){

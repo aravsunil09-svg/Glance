@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.3")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -265,7 +265,11 @@ class Glance : Form {
             refreshKey();
             using(var lifetime=new CancellationTokenSource()){
             c.FormClosing+=(s,e)=>lifetime.Cancel();
+            var check=c.ActionButton("Check model",295,487,161,false);
+            var chats=c.ActionButton("Chat history",24,487,432,false);
             Action<int> select=i=>{
+                check.Visible=i==5;
+                chats.Width=c.Px(i==5?260:432);
                 selected=i;
                 list.Text=Provider.Names[i];
                 foreach(Control item in new Control[]{urlLabel,url.Parent,modelLabel,model.Parent,keyLabel,key.Parent})item.Visible=i!=4;
@@ -290,7 +294,20 @@ class Glance : Form {
             changeKey.Click+=(s,e)=>{Shortcut();refreshKey();};
             var save=c.ActionButton("Save",334,381,122,true);
             c.ActionButton("Quick actions",24,435,168,false).Click+=(s,e)=>EditActions(c);
-            c.ActionButton("Chat history",24,487,432,false).Click+=(s,e)=>{
+            check.Click+=async(s,e)=>{
+                if(selected!=5)return;
+                check.Text="Checking…";
+                check.Enabled=list.Enabled=model.Enabled=key.Enabled=save.Enabled=false;
+                string result;
+                try{result=await Provider.CheckGemini(model.Text.Trim(),key.Text.Trim(),lifetime.Token);}
+                catch(ArgumentException ex){result=ex.Message;}
+                catch{result="Could not reach the Gemini API. Check your network and try again.";}
+                if(lifetime.IsCancellationRequested || c.IsDisposed)return;
+                check.Text="Check model";
+                check.Enabled=list.Enabled=model.Enabled=key.Enabled=save.Enabled=true;
+                MessageBox.Show(c,result,"Gemini model check");
+            };
+            chats.Click+=(s,e)=>{
                 var saved=Archive.Browse(c,provider);
                 if(saved!=null){reopen=saved;c.Close();}
             };

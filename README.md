@@ -4,9 +4,9 @@ Select part of your screen, review the crop, and ask a vision model about it. **
 
 The default Twilight overlay is slightly translucent on Windows and on Linux with a compositor. The selection and screenshot preview stay fully opaque at every theme opacity. Drag the title to move it. Press Esc to close it.
 
-## Glance 1.2 beta
+## Glance 1.2
 
-[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.2.0-beta.3). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, shortcuts and themes carry over.
+[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.2.0). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, shortcuts and themes carry over.
 
 - **Customize the four buttons.** Open Settings → Quick actions, choose one of the four buttons, type a short label and a prompt, then pick one of 12 icons. The button preview updates as you edit. Prompts can span multiple lines. Choose **Save actions** to apply all four buttons. For example, try “Checklist” with “Turn the visible instructions into a checklist.” Reset all restores the defaults when saved. Labels, prompts and icon choices live in actions.json alongside your settings in plain text. Keep secrets out of prompts.
 - **Read replies as they arrive.** After you send, the reply panel opens as a small square along the right edge of the current display. It holds that size while waiting for the first answer, then grows downward with the text and scrolls when it reaches the work area. Some Wayland compositors choose the initial position themselves. Codex and streaming chat-completions endpoints display incremental text. Providers that respond with ordinary JSON display the full answer at once.
@@ -59,7 +59,7 @@ Glance uses GTK 3 and Python 3.9+. The capture window runs on demand and exits w
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_1.2.0-beta.3_all.deb
+    sudo apt install ./glance-overlay_1.2.0_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 
@@ -91,6 +91,14 @@ Open **Settings → Chat history** or the Windows tray menu. On Linux use **glan
 ## Providers
 
 Choose a provider in Settings. [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) uses the Google AI Studio API key and defaults to **gemini-4-hydrogen**. [Anthropic Claude](https://platform.claude.com/docs/en/api/openai-sdk) uses the Anthropic Console API key and defaults to **claude-sonnet-5-5**. Both use the provider's own OpenAI-compatible endpoint for image inputs and streamed replies. These options use API access and billing separate from chat subscriptions.
+
+### Testing Gemini
+
+Choose **Google Gemini**. The preset fills in `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`. Paste a [Google AI Studio API key](https://aistudio.google.com/apikey) in the key field without quotes or a Bearer prefix. Click **Check model** to request [model metadata](https://ai.google.dev/api/models) from Google without sending a prompt or screenshot. This does not check generation quota. Save the connection and try a small, non-sensitive crop.
+
+For access errors, check the [key's restrictions](https://ai.google.dev/gemini-api/docs/api-key). For HTTP 429, check the project's [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits). Another [free-tier model](https://ai.google.dev/gemini-api/docs/pricing) to try is `gemini-3.5-flash-lite`. Availability depends on the project and region.
+
+### Other endpoints
 
 Use an image-capable model available to your account. Preset IDs are editable. Hosted API calls can incur charges. For Ollama, run the local server and enter the exact installed vision model name. Custom servers must implement OpenAI-style chat completions with image_url data URLs and text in choices[0].message.content. Supply the full endpoint including /chat/completions. HTTP is limited to loopback. Redirects are disabled.
 
