@@ -1,0 +1,54 @@
+name: Publish Glance v1.0.4
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-104.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.event.before == '1cd4ba4c8b416ae9449dc1eddc0a3ebd24ea5982'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 1cd4ba4c8b416ae9449dc1eddc0a3ebd24ea5982
+    steps:
+      - name: Fetch tested builds and publish verified downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh run view 49238549918 --json headSha,conclusion --jq '.headSha + " " + .conclusion')" = "$TARGET success"
+          gh run download 49238549918 --name Glance-Windows --dir packages
+          gh run download 49238549918 --name Glance-Linux --dir packages
+          cd packages
+          files=(Glance.exe glance-overlay_1.0.4_all.deb Glance-1.0.4-linux.tar.gz)
+          for f in "${files[@]}"; do test -s "$f"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ### Compact reply panel
+          The reply opens in a 384 × 384 square at normal scale and stays square until the first answer arrives. The Windows header reserves separate space for Thinking, Writing and Complete. Its width stays fixed while it grows downward with the streamed response, then scrolls at the bottom of the work area. The input and actions stay visible.
+
+          The screenshot and selected area stay opaque. On Wayland, placement is controlled by the compositor.
+
+          Quit the previous tray instance before opening this build.
+
+          ### Windows
+          Download **Glance.exe** and open it on Windows 10 or 11 with .NET Framework 4.8. The executable is unsigned. Save a connection, then press **Ctrl + Shift + Space** or your saved shortcut.
+
+          ### Linux
+          - **Debian / Ubuntu** — Download the .deb and run `sudo apt install ./glance-overlay_1.0.4_all.deb` from its directory. Assign `glance` to a desktop shortcut.
+          - **Other distributions** — Extract the .tar.gz and run `/usr/bin/python3 glance/glance.py` with GTK 3, PyGObject and Cairo installed. See the [setup guide](https://github.com/aravsunil09-svg/Glance/blob/v1.0.4/README.md#linux) for dependencies.
+
+          If upgrading on Windows, quit the previous version from the tray first. Saved providers remain selected until changed.
+
+          Built by [Desktop checks](https://github.com/aravsunil09-svg/Glance/actions/runs/49238549918). Automated tests used synthetic data and simulated Codex sign-in. Live provider requests and real Wayland capture still need testing.
+          NOTES
+          gh release create v1.0.4 --prerelease --latest=false --target "$TARGET" --title "Glance v1.0.4" --notes-file notes.md "${files[@]}" SHA256SUMS.txt
+          gh release view v1.0.4 --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,files:[.assets[].name]}'
+          gh release download v1.0.4 --dir verify
+          cmp SHA256SUMS.txt verify/SHA256SUMS.txt
+          cd verify
+          sha256sum -c SHA256SUMS.txt
