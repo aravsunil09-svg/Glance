@@ -42,6 +42,24 @@ def check(book):
     return True
 
 
+def shared(theme):
+    if not check({"Slots": [theme]*3, "Active": 0}):
+        raise ValueError("Invalid palette")
+    return {key: theme.get(key, False) for key in ("Colors", "Opacity", "Liquid", "Skyline")}
+
+
+def read_shared(path):
+    with open(path, "rb") as stream:
+        raw = stream.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("Theme too large")
+    theme = json.loads(raw.decode("utf-8-sig"))
+    clean = shared(theme)
+    if set(theme) != set(clean):
+        raise ValueError("Unexpected fields")
+    return clean
+
+
 def load():
     try:
         book = json.loads(core.CONFIG.with_name("themes.json").read_text(encoding="utf-8-sig"))

@@ -209,6 +209,30 @@ class Tests {
         }
         server.Stop();
         Application.EnableVisualStyles();
+        var keys=Bindings.Defaults();
+        Check(Bindings.Valid(keys,CaptureKey.Default) && !Bindings.Valid(keys,keys[0]),"overlay shortcut conflicts");
+        keys[3]=keys[1];
+        Check(!Bindings.Valid(keys,CaptureKey.Default),"reject duplicate shortcuts");
+        using(var view=new RichTextBox()){
+            view.Text="Question\npartial";
+            Markdown.Render(view,9,"# Title\n- **text** and `code`\n```py\n**raw**\n```");
+            Check(view.Text=="Question\nTitle\n•  text and code\n**raw**","Markdown reply and literal code");
+            view.Select(view.Text.IndexOf("text"),4);
+            Check(view.SelectionFont.Bold,"Markdown emphasis");
+        }
+        var exported=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(Palette.Preset(4));
+        Check(ThemeEditor.Decode(exported).Liquid,"shared theme round trip");
+        bool rejected=false;
+        try{ThemeEditor.Decode(exported.Replace("#111F2C","invalid"));}catch(Exception){rejected=true;}
+        Check(rejected,"invalid palette rejected");
+        Check(Updates.Newer("v9.0.0") && !Updates.Newer("v1.3.0") && !Updates.Newer("v9.0.0-beta.1"),"stable updates only");
+        string digest="sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        Check(Updates.Verified(Encoding.UTF8.GetBytes("abc"),digest) && !Updates.Verified(new byte[]{1},digest),"verify update bytes");
+        string tempUpdate=Path.GetTempFileName();
+        try{
+            Updates.Install(tempUpdate,Encoding.UTF8.GetBytes("abc"));
+            Check(File.ReadAllText(tempUpdate)=="abc","replace local test build");
+        }finally{File.Delete(tempUpdate);}
         Check(CaptureKey.Valid(Keys.Control|Keys.Alt|Keys.G) && CaptureKey.Valid(Keys.F8)
             && !CaptureKey.Valid(Keys.G) && !CaptureKey.Valid(Keys.F12)
             && CaptureKey.Mods(CaptureKey.Default)==0x4006,"shortcut validation and modifier mapping");
@@ -475,7 +499,8 @@ class Tests {
                             }
                             if(name=="Send")foreach(Control item in card.Controls)
                                 if(item is Panel)foreach(Control child in item.Controls)if(child is TextBox)child.Text="test question";
-                            btn.PerformClick();
+                            if(name=="Explain")Check(card.Recording(Keys.Alt|Keys.D1),"overlay shortcut dispatch");
+                            else btn.PerformClick();
                             btn.PerformClick();
                             Check(!preview.Visible,"preview hides when sending");
                             var area=Screen.FromControl(card).WorkingArea;

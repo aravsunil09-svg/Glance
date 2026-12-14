@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -39,6 +39,7 @@ class Glance : Form {
             };
             reset.Click+=(s,e)=>{pending=CaptureKey.Default;stop();note.Text="Click Save to restore the default.";};
             save.Click+=(s,e)=>{
+                if(Array.IndexOf(Bindings.Load(),pending)>=0){note.Text="Already used by an overlay shortcut.";return;}
                 string error=hotkey.Bind(Handle,pending,true);
                 if(error!=null){note.Text=error;return;}
                 UpdateShortcut();c.Close();
@@ -95,6 +96,7 @@ class Glance : Form {
         bool registered=hotkey.Bind(Handle,CaptureKey.Load(),false)==null;UpdateShortcut();
         try {provider=Provider.Load();} catch {MessageBox.Show("Could not read the saved connection. Please reconnect.");}
         if(!registered) MessageBox.Show("Shortcut in use. Click the tray icon to change the shortcut.");
+        Updates.Start(tray);
         if(provider==null) BeginInvoke((Action)Welcome);
     }
     protected override void WndProc(ref System.Windows.Forms.Message m) {
@@ -241,7 +243,7 @@ class Glance : Form {
     internal void EditConnection(Action<Card> inspect=null,float? renderScale=null) {
         ChatRecord reopen=null;
         using(var choices=new NightMenu())
-        using(var c=new Card("Settings",550,renderScale)) {
+        using(var c=new Card("Settings",602,renderScale)) {
             var list=c.ActionButton("",24,0,432,false,-3);
             c.FormRow("Provider",list);
             list.AccessibleName="Provider";
@@ -266,6 +268,8 @@ class Glance : Form {
             using(var lifetime=new CancellationTokenSource()){
             c.FormClosing+=(s,e)=>lifetime.Cancel();
             var check=c.ActionButton("Check model",295,487,161,false);
+            c.ActionButton("Overlay shortcuts",24,539,211,false).Click+=(s,e)=>Bindings.Edit(c,CaptureKey.Load());
+            c.ActionButton("Updates",245,539,211,false).Click+=(s,e)=>Updates.Settings(c);
             var chats=c.ActionButton("Chat history",24,487,432,false);
             Action<int> select=i=>{
                 check.Visible=i==5;
@@ -442,6 +446,7 @@ class Glance : Form {
                 answer.SelectedText=(history.Count==0?"":"\n\n")+question+"\n\n";
                 answer.SelectionColor=Palette.TextOn(Card.Surface);
                 answer.ScrollToCaret();
+                int responseStart=answer.TextLength;
                 bool started=false;
                 try {
                     byte[] bytes=null;
@@ -457,8 +462,7 @@ class Glance : Form {
                     record.Turns.Add(new[]{question,text});
                     if(history.Count>6)history.RemoveAt(0);
                     panel.Status(incognito?"Incognito":"Complete");
-                    if(!started)panel.QueueText(text);
-                    panel.Flush();
+                    panel.Format(responseStart,text);
                     ((QuestionField)prompt).Hint="Ask a follow-up";
                     prompt.Clear();copy.Text="Copy answer";copy.Visible=true;
                     if(!incognito && preferences.Enabled){
@@ -491,7 +495,17 @@ class Glance : Form {
                 shortcuts[i].Accent=i;
                 shortcuts[i].Click+=(s,e)=>submit(actions[index][1],actions[index][0]);
             }
-            settings.Click+=(s,e)=>{EditConnection();if(c.IsDisposed || !c.Visible)return;showPrivacy();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++){
+            var bindings=Bindings.Load();
+            c.Recording=key=>{
+                int i=Array.IndexOf(bindings,key);
+                if(i<0 || pending)return false;
+                if(i<4 && shortcuts[i].Visible)shortcuts[i].PerformClick();
+                else if(i==4 && retake.Visible)retake.PerformClick();
+                else if(i==5 && copy.Visible)copy.PerformClick();
+                else return false;
+                return true;
+            };
+            settings.Click+=(s,e)=>{EditConnection();bindings=Bindings.Load();if(c.IsDisposed || !c.Visible)return;showPrivacy();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++){
                     shortcuts[i].Text=actions[i][0];
                     shortcuts[i].Symbol=ActionIcon.Index(actions[i][2],i);shortcuts[i].Invalidate();
                 }};
@@ -504,7 +518,11 @@ class Glance : Form {
                     foreach(var shortcut in shortcuts)shortcut.Visible=false;
                     panel.Open();
                     panel.Status(incognito?"Incognito":image==null?"Text only":"With crop");
-                    panel.QueueText(record.Transcript().TrimEnd());panel.Flush();
+                    foreach(var turn in record.Turns){
+                        answer.SelectionColor=Palette.Visible(Card.Sky,Card.Surface);
+                        answer.SelectedText=(answer.TextLength==0?"":"\n\n")+turn[0]+"\n\n";
+                        panel.Format(answer.TextLength,turn[1]);
+                    }
                     last=history[history.Count-1][1];
                     copy.Visible=true;
                     ((QuestionField)prompt).Hint="Ask a follow-up";

@@ -305,7 +305,7 @@ def stream_plan(process, prompt, png, update):
         process.stdin.flush()
 
     send(id=1, method="initialize", params={"clientInfo": {
-        "name": "glance", "title": "Glance", "version": "1.2.0"}})
+        "name": "glance", "title": "Glance", "version": "1.3.0"}})
     chunks = []
     for line in process.stdout:
         event = json.loads(line)

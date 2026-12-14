@@ -10,6 +10,46 @@ import core
 import archive
 import time
 import themes
+import features
+import updates
+
+
+class ReleaseFeatures(unittest.TestCase):
+    def test_markdown(self):
+        spans = list(features.markdown("# Title\n- **text** and `code`\n```py\n**raw**\n```"))
+        self.assertIn(("Title", "heading"), spans)
+        self.assertIn(("text", "bold"), spans)
+        self.assertIn(("**raw**", "code"), spans)
+        self.assertEqual("".join(t for t, _ in spans), "Title\n•  text and code\n**raw**")
+
+    def test_shared_theme(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "theme.json"
+            theme = themes.preset("Liquid Glass")
+            path.write_text(json.dumps(themes.shared(dict(theme, Secret="excluded"))))
+            self.assertEqual(themes.read_shared(path), theme)
+            for invalid in [dict(theme, Opacity=60), dict(theme, Secret=True), dict(theme, Colors=[])]:
+                path.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    themes.read_shared(path)
+
+    def test_stable_download(self):
+        digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        names = ["Glance-9.0.0-linux.tar.gz", "glance-overlay_9.0.0_all.deb"]
+        release = dict(tag_name="v9.0.0", draft=False, prerelease=False,
+                       assets=[dict(name=name, digest=digest) for name in names])
+        for override in [dict(draft=True), dict(prerelease=True), dict(tag_name="v9.0.0-beta.1"),
+                         dict(tag_name="v1.3.0"), dict(tag_name="v0.1.0")]:
+            self.assertIsNone(updates.asset(dict(release, **override), False))
+        for debian in [False, True]:
+            with tempfile.TemporaryDirectory() as folder, patch.object(core, "CONFIG", Path(folder)/"connection.json"), \
+                    patch.object(updates, "DEBIAN", debian), patch.object(updates, "fetch",
+                    side_effect=[json.dumps(release), b"invalid", json.dumps(release), b"abc"]):
+                with self.assertRaises(ValueError):
+                    updates.check()
+                path = updates.check()
+                self.assertEqual(path.name, names[int(debian)])
+                self.assertEqual(path.read_bytes(), b"abc")
 
 
 class Handler(BaseHTTPRequestHandler):

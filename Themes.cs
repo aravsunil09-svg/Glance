@@ -117,15 +117,43 @@ class ThemeEditor : Card {
         skyline=ActionButton("",272,414,184,false);
         skyline.Click+=(s,e)=>{draft.Skyline=!draft.Skyline;Preview();};
         info=LabelAt("",24,472,false,432,44);
-        var cancel=ActionButton("Cancel",24,520,110,false);
+        var cancel=ActionButton("Cancel",24,520,88,false);
         cancel.Click+=(s,e)=>Close();
-        var apply=ActionButton("Save & apply",276,520,180,true);
+        ActionButton("Import",118,520,94,false).Click+=(s,e)=>Share(false);
+        ActionButton("Export",218,520,94,false).Click+=(s,e)=>Share(true);
+        var apply=ActionButton("Save & apply",318,520,138,true);
         apply.UseMnemonic=false;
         apply.Click+=(s,e)=>{
             try{ThemeBook.Apply(slot,draft);DialogResult=DialogResult.OK;}
             catch(Exception){info.Text="Could not save the theme. Check folder access.";}
         };
         LoadSlot(ThemeBook.Saved.Active);
+    }
+    internal static Palette Decode(string json){
+        var parser=new JavaScriptSerializer{MaxJsonLength=4096,RecursionLimit=5};
+        var values=parser.Deserialize<System.Collections.Generic.Dictionary<string,object>>(json);
+        if(values.Count!=4 || !(values["Opacity"] is int) || !(values["Liquid"] is bool)
+            || !(values["Skyline"] is bool))throw new InvalidDataException();
+        var result=parser.Deserialize<Palette>(json);
+        if(!result.Valid())throw new InvalidDataException();
+        return result;
+    }
+    void Share(bool export){
+        using(FileDialog picker=export?(FileDialog)new SaveFileDialog{FileName="Glance-theme.json"}:new OpenFileDialog()){
+            picker.Filter="Glance theme (*.json)|*.json";
+            if(picker.ShowDialog(this)!=DialogResult.OK)return;
+            try{
+                if(export){
+                    File.WriteAllText(picker.FileName,new JavaScriptSerializer().Serialize(draft));
+                    info.Text="Theme exported.";
+                }else{
+                    if(new FileInfo(picker.FileName).Length>4096)throw new InvalidDataException();
+                    draft=Decode(File.ReadAllText(picker.FileName));
+                    Preview();
+                    info.Text="Preview imported. Save & apply to keep it.";
+                }
+            }catch(Exception){info.Text=export?"Could not export the theme.":"Select a valid Glance theme file.";}
+        }
     }
     void LoadSlot(int index){slot=index;draft=ThemeBook.Saved.Slots[index].Copy();Preview();}
     void Preview(){

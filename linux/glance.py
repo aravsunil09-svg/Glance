@@ -21,6 +21,33 @@ import core
 PORTAL = "org.freedesktop.portal.Desktop"
 REQUEST = "org.freedesktop.portal.Request"
 import themes
+import features
+import updates
+gi.require_version("Pango", "1.0")
+from gi.repository import Pango
+
+
+def binding(event):
+    key = Gdk.keyval_to_lower(event.keyval)
+    mods = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.MOD1_MASK)
+    if Gdk.KEY_F1 <= key <= Gdk.KEY_F11 or (mods and (Gdk.KEY_a <= key <= Gdk.KEY_z or
+                                                     Gdk.KEY_0 <= key <= Gdk.KEY_9 or key == Gdk.KEY_space)):
+        return Gtk.accelerator_name(key, mods)
+
+
+def bindings(reset=False):
+    if not reset:
+        try:
+            saved = json.loads(core.CONFIG.with_name("bindings.json").read_text())
+            if (isinstance(saved, list) and len(saved) == len(set(saved)) == 6
+                    and all(isinstance(k, str) and Gtk.accelerator_parse(k)[0] for k in saved)):
+                return saved
+        except (OSError, ValueError, TypeError):
+            pass
+    return [Gtk.accelerator_name(*Gtk.accelerator_parse(k))
+            for k in ("<Alt>1", "<Alt>2", "<Alt>3", "<Alt>4", "<Control>r", "<Control><Shift>c")]
+
+
 CSS = themes.css(themes.preset("Twilight"))
 
 
@@ -205,13 +232,78 @@ class Glance:
         else:
             self.settings(self.window.destroy)
 
+    dispatch = None
+
+    def shortcuts(self):
+        dialog = Gtk.Dialog(title="Overlay shortcuts", transient_for=self.window, modal=True)
+        panel = dialog.get_content_area()
+        panel.set_spacing(10)
+        panel.set_border_width(16)
+        keys = bindings()
+        buttons = []
+        index = None
+
+        def refresh():
+            nonlocal index
+            index = None
+            valid = len(set(keys)) == 6
+            for b, key in zip(buttons, keys):
+                b.set_label(Gtk.accelerator_get_label(*Gtk.accelerator_parse(key)))
+            note.set_text("Choose a shortcut to change." if valid else "Each shortcut must be unique.")
+            save.set_sensitive(valid)
+
+        def record(i):
+            nonlocal index
+            refresh()
+            index = i
+            buttons[i].set_label("Press keys…")
+            save.set_sensitive(False)
+
+        def press(_, event):
+            if index is None:
+                return False
+            value = binding(event)
+            if value:
+                keys[index] = value
+            elif event.keyval != Gdk.KEY_Escape:
+                note.set_text("Use a modifier with a letter or digit, or F1–F11.")
+                return True
+            refresh()
+            return True
+
+        for i, name in enumerate([a[0] for a in core.actions()] + ["Retake", "Copy answer"]):
+            line = add(panel, row())
+            label(line, name)
+            buttons.append(button(line, "", lambda j=i: record(j)))
+        note = label(panel, "")
+        def reset():
+            keys[:] = bindings(True)
+            refresh()
+        button(panel, "Reset defaults", reset)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        save = dialog.add_button("Save", Gtk.ResponseType.OK)
+        dialog.connect("key-press-event", press)
+        refresh()
+        dialog.show_all()
+        while dialog.run() == Gtk.ResponseType.OK:
+            try:
+                core.CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                core.CONFIG.with_name("bindings.json").write_text(json.dumps(keys))
+                break
+            except OSError:
+                note.set_text("Could not save shortcuts.")
+        dialog.destroy()
+
     def keyboard(self, _, event):
+        if self.dispatch and self.dispatch(binding(event)):
+            return True
         if event.keyval == Gdk.KEY_Escape:
             self.window.destroy()
             return True
         return False
 
     def page(self, title="Glance", width=480):
+        self.dispatch = None
         self.window.hide()
         self.window.set_position(Gtk.WindowPosition.CENTER)
         old = self.window.get_child()
@@ -280,7 +372,31 @@ class Glance:
         landscape = add(options, Gtk.CheckButton(label="Skyline"))
         note = label(box, "Switching slots discards unsaved changes.")
         bottom = add(box, row())
+        def share(export):
+            action = Gtk.FileChooserAction.SAVE if export else Gtk.FileChooserAction.OPEN
+            picker = Gtk.FileChooserDialog(title="Glance theme", transient_for=dialog, action=action)
+            picker.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            picker.add_button("Export" if export else "Import", Gtk.ResponseType.OK)
+            if export:
+                picker.set_current_name("Glance-theme.json")
+                picker.set_do_overwrite_confirmation(True)
+            try:
+                if picker.run() == Gtk.ResponseType.OK:
+                    if export:
+                        with open(picker.get_filename(), "w", encoding="utf8") as f:
+                            json.dump(themes.shared(draft), f)
+                        note.set_text("Theme exported.")
+                    else:
+                        show(themes.read_shared(picker.get_filename()))
+                        note.set_text("Preview imported. Save & apply to keep it.")
+            except (ValueError, OSError, RecursionError):
+                note.set_text("Could not export." if export else "Select a valid Glance theme file.")
+            finally:
+                picker.destroy()
+
         button(bottom, "Cancel", lambda: dialog.response(Gtk.ResponseType.CANCEL))
+        button(bottom, "Import", lambda: share(False))
+        button(bottom, "Export", lambda: share(True))
         button(bottom, "Save & apply", lambda: dialog.response(Gtk.ResponseType.OK), True)
         slot = self.themes["Active"]
         pickers = []
@@ -580,6 +696,9 @@ class Glance:
         startup = add(options, Gtk.CheckButton(label="Launch at sign-in", active=core.startup()))
         button(options, "Quick actions", self.edit_actions)
         button(options, "History", self.history_dialog)
+        tools = add(box, row())
+        button(tools, "Overlay shortcuts", self.shortcuts)
+        button(tools, "Updates", lambda: updates.settings(self.window))
         footer = add(box, row())
         button(footer, "Capture shortcut", rebind)
         button(footer, "Themes", self.edit_themes)
@@ -688,7 +807,7 @@ class Glance:
         canvas.connect("motion-notify-event", move)
         canvas.connect("button-release-event", release)
         actions = add(box, row())
-        button(actions, "Retake", self.capture)
+        retake = button(actions, "Retake", self.capture)
         button(actions, "Use entire preview", lambda: self.review(image), True)
         self.window.show_all()
         canvas.get_window().set_cursor(Gdk.Cursor.new_from_name(screen, "crosshair"))
@@ -864,6 +983,22 @@ class Glance:
 
         question_style = buf.create_tag("question", foreground=themes.visible(
             self.theme["Colors"][3], self.theme["Colors"][1]), weight=600)
+        accent = themes.visible(self.theme["Colors"][3], self.theme["Colors"][1])
+        tags = {"code": buf.create_tag("code", family="Monospace"),
+                "heading": buf.create_tag("heading", scale=1.22, weight=700, foreground=accent),
+                "quote": buf.create_tag("quote", foreground=accent),
+                "bold": buf.create_tag("bold", weight=700),
+                "italic": buf.create_tag("italic", style=Pango.Style.ITALIC),
+                "strike": buf.create_tag("strike", strikethrough=True)}
+
+        def render(value):
+            for segment, style in features.markdown(value):
+                if style in tags:
+                    buf.insert_with_tags(buf.get_end_iter(), segment, tags[style])
+                else:
+                    buf.insert(buf.get_end_iter(), segment)
+            GLib.timeout_add(25, grow)
+
         view.get_style_context().add_class("reply")
         dock = None
         growing = False
@@ -931,7 +1066,7 @@ class Glance:
         private.set_sensitive(not prefs["incognito"])
         status = label(box, "Esc to dismiss")
         actions = add(box, row())
-        button(actions, "Retake", self.capture)
+        retake = button(actions, "Retake", self.capture)
         connection = button(actions, "Connection", lambda: self.settings(lambda: self.review(image)))
 
         def copy():
@@ -980,6 +1115,7 @@ class Glance:
             open_panel()
             before = buf.get_char_count()
             append(("\n\n" if history else "") + question + "\n\n", True)
+            response_start = buf.get_char_count()
             batches = []
             lock = threading.Lock()
             streamed = False
@@ -1025,8 +1161,8 @@ class Glance:
                         private.set_visible(bool(prefs["mode"]))
                     status.set_text(failure)
                     return
-                if not streamed:
-                    append(answer)
+                buf.delete(buf.get_iter_at_offset(response_start), buf.get_end_iter())
+                render(answer)
                 history.append((question, answer))
                 del history[:-6]
                 prompt.set_text("")
@@ -1053,6 +1189,19 @@ class Glance:
                     GLib.idle_add(finish, None, "Request failed. Check your connection.")
             threading.Thread(target=worker, daemon=self.connection[0] != core.PLAN).start()
 
+        keys = bindings()
+        def dispatch(key):
+            if self.pending or key not in keys:
+                return False
+            index = keys.index(key)
+            if index < 4 and not choices.get_visible():
+                return False
+            target = (choices.get_children() + [retake, copy_button])[index]
+            if target.get_visible() and target.is_sensitive():
+                target.clicked()
+                return True
+            return False
+        self.dispatch = dispatch
         button(compose, "Send", send, True)
         prompt.connect("activate", lambda *_: send())
         self.window.show_all()
@@ -1064,7 +1213,9 @@ class Glance:
                 widget.hide()
             scroll.show()
             open_panel()
-            append(archive.transcript(record))
+            for i, (question, answer) in enumerate(record["turns"]):
+                append(("\n\n" if i else "") + question + "\n\n", True)
+                render(answer)
             status.set_text("With crop" if image else "Text only")
             copy_button.show()
             done.show()
@@ -1098,4 +1249,6 @@ def tray():
 if __name__ == "__main__":
     GLib.set_prgname("glance")
     app = tray() if "--startup" in sys.argv else Glance()
+    updates.daily()
+    GLib.timeout_add_seconds(3600, updates.daily)
     Gtk.main()

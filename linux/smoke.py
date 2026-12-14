@@ -9,7 +9,7 @@ import core
 import archive
 from cryptography.fernet import Fernet
 import themes
-from glance import Glance, Gtk, GdkPixbuf, CSS, opaque_image, draw_selection
+from glance import bindings, Glance, Gtk, GdkPixbuf, CSS, opaque_image, draw_selection
 
 style = Gtk.CssProvider()
 style.load_from_data(CSS)
@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory() as directory:
     for name, question, _ in core.actions():
         app.review(image)
         with patch("core.ask", return_value="OK") as ask:
-            click(name)
+            assert app.dispatch(bindings()[[a[0] for a in core.actions()].index(name)])
             click(name)
             deadline = time.monotonic() + 5
             while app.pending and time.monotonic() < deadline:

@@ -558,6 +558,19 @@ sealed class ReplyPanel : IDisposable {
         queued.Clear();
         goal=card.Height;
     }
+    public void Format(int start,string source){
+        queued.Clear();
+        var handle=text.Handle;
+        SendMessage(handle,WM_SETREDRAW,IntPtr.Zero,IntPtr.Zero);
+        try{
+            Markdown.Render(text,start,source);
+        }finally{
+            SendMessage(handle,WM_SETREDRAW,(IntPtr)1,IntPtr.Zero);
+            text.Invalidate();
+        }
+        Flush();
+        if(card.Height>=area.Height)text.ScrollToCaret();
+    }
     public void Flush(){
         timer.Stop();
         if(!card.Sidebar || card.IsDisposed || !text.Visible)return;
