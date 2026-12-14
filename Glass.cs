@@ -272,7 +272,12 @@ class Card : Form {
         FormBorderStyle=FormBorderStyle.None;DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None;BackColor=Ink;ForeColor=Color.White;
         Location=area.Location;
-        using(var g=CreateGraphics())scale=renderScale??Math.Min(g.DpiX/96f,Math.Min((area.Height-35f)/height,(area.Width-20f)/480));
+        // Simulated DPI follows the same work-area constraints as a real display.
+        // Otherwise Windows clamps just the form, leaving children off the bottom.
+        using(var g=CreateGraphics()){
+            float requested=renderScale??g.DpiX/96f;
+            scale=Math.Min(requested,Math.Min((area.Height-35f)/height,(area.Width-20f)/480));
+        }
         ClientSize=new Size(Px(480),Px(height));
         Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
         Font=new Font("Segoe UI",Px(15),FontStyle.Regular,GraphicsUnit.Pixel);

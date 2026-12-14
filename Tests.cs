@@ -21,7 +21,7 @@ class Tests {
     static void CheckLayout(Card card){
         foreach(Control a in card.Controls){
             if(!a.Visible)continue;
-            if(!card.ClientRectangle.Contains(a.Bounds))throw new Exception(card.Text+" outside card: "+a.Text);
+            if(!card.ClientRectangle.Contains(a.Bounds))throw new Exception(card.Text+" "+card.ClientSize+" outside card: "+a.Text+" "+a.Bounds);
             foreach(Control b in card.Controls){
                 if(a==b || !b.Visible)continue;
                 if(a.Bounds.IntersectsWith(b.Bounds))throw new Exception(card.Text+" overlap: "+a.Text+" "+a.Bounds+" / "+b.Text+" "+b.Bounds);
@@ -57,6 +57,7 @@ class Tests {
         int seen=0;
         foreach(float scale in new[]{.8f,1f,1.25f,1.5f,1.75f,2f})
         for(int theme=0;theme<Palette.Names.Length;theme++){
+            if(theme==0)Console.WriteLine("Requested scale "+scale+" on "+Screen.FromPoint(Cursor.Position).WorkingArea);
             using(var editor=new ThemeEditor(scale)){
                 editor.TopMost=false;editor.Location=new Point(-20000,-20000);
                 editor.Show();FindButton(editor,Palette.Names[theme]).PerformClick();
