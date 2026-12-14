@@ -90,7 +90,10 @@ with tempfile.TemporaryDirectory() as directory:
             while app.pending and time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
             assert not app.pending
-            while app.window.get_size()[0] > 384 and time.monotonic() < deadline:
+            def expanded():
+                width, height = app.window.get_size()
+                return width == 384 and height > width
+            while not expanded() and time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
                 time.sleep(.002)
             width, height = app.window.get_size()
