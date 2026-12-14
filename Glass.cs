@@ -254,7 +254,8 @@ class Card : Form {
     }
     readonly ToolTip tips=new ToolTip();
     readonly float scale;
-    public int Px(int n){return Math.Max(1,(int)Math.Round(n*scale));}
+    int Edge(int n){return (int)Math.Round(n*scale);}
+    public int Px(int n){return Math.Max(1,Edge(n));}
     public Func<Keys,bool> Recording;
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
@@ -455,13 +456,37 @@ class Card : Form {
         if(v is Label)v.BackColor=Color.Transparent;
         else v.BackColor=Surface;
         v.ForeColor=Palette.TextOn(Surface);
-        Controls.Add(v);v.SetBounds(Px(x),Px(y),Px(w),Px(h));return v;
+        // Round shared edges once. Rounding widths separately can create a
+        // one-pixel overlap between adjacent controls at fractional DPI.
+        Controls.Add(v);
+        v.Bounds=Rectangle.FromLTRB(Edge(x),Edge(y),Edge(x+w),Edge(y+h));
+        return v;
     }
-    public Label LabelAt(string text,int x,int y,bool heading=false,int w=432,int h=26) {
+    public Label LabelAt(string text,int x,int y,bool heading=false,int w=432,int h=22) {
         var l=Add(new Label{Text=text,AutoEllipsis=true,UseMnemonic=false},x,y,heading?222:w,heading?36:h);
         l.Tag=heading?"heading":"label";l.ForeColor=heading?Palette.TextOn(Ink):Muted;
         if(heading)l.Font=liquid?glassTitle:regularTitle;
         return l;
+    }
+    // A transparent WinForms label repaints the form, not its siblings.
+    // Anchor captions to the real control bounds, outside its paint area.
+    int CaptionHeight {get{return Math.Max(Px(20),Font.Height);}}
+    public Label Caption(string text,Control control,int span=0){
+        var label=LabelAt(text,24,90);
+        label.SetBounds(control.Left,control.Top-Px(5)-CaptionHeight,
+                        span==0?control.Width:Px(span),CaptionHeight);
+        label.TextAlign=ContentAlignment.MiddleLeft;
+        return label;
+    }
+    // Stack each row from the previous row's bottom. A caption and its
+    // control share one measured row instead of unrelated Y coordinates.
+    public Label FormRow(string text,Control control,Control previous=null){
+        int top=previous==null?Px(89):previous.Bottom+Px(9);
+        control.Top=top+CaptionHeight+Px(5);
+        return Caption(text,control);
+    }
+    public void TitleBefore(Control next){
+        Heading.Width=Math.Max(1,next.Left-Px(10)-Heading.Left);
     }
     public TextBox Field(int y,int width=432,string hint=null) {
         var panel=Add(new Panel(),24,y,width,36);
@@ -497,7 +522,7 @@ sealed class ReplyPanel : IDisposable {
     readonly Rectangle[] initial;
     readonly Control[] controls;
     Rectangle home,area;
-    int goal,openingHeight;
+    int goal,openingHeight,titleWidth;
     bool waiting;
     public ReplyPanel(Card card,RichTextBox text,TextBox input,Control send,Control copy,Control retake,Control target){
         this.card=card;this.text=text;this.prompt=input.Parent;
@@ -564,7 +589,7 @@ sealed class ReplyPanel : IDisposable {
         waiting=true;
         state.Text="Thinking…";
         if(card.Sidebar)return;
-        home=card.Bounds;
+        home=card.Bounds;titleWidth=card.Heading.Width;
         area=Dock(Screen.FromControl(card).WorkingArea,card.Px(16),card.Px(384));
         goal=openingHeight=InitialHeight(area);
         text.BackColor=Card.Surface;text.ForeColor=Palette.TextOn(Card.Surface);
@@ -580,7 +605,7 @@ sealed class ReplyPanel : IDisposable {
         foreach(string value in new[]{"Thinking…","Writing…","Complete","Retry"})
             width=Math.Max(width,TextRenderer.MeasureText(value,status.Font).Width+card.Px(8));
         status.SetBounds(right-width,card.Px(21),width,card.Px(34));
-        card.Heading.Width=status.Left-card.Px(10)-card.Heading.Left;
+        card.TitleBefore(status);
     }
     void Layout(int height){
         int w=area.Width,margin=card.Px(24);
@@ -600,7 +625,7 @@ sealed class ReplyPanel : IDisposable {
         Discard();
         state.Visible=text.Visible=false;
         card.ResizePanel(home,false);
-        card.Heading.Width=card.Px(222);
+        card.Heading.Width=titleWidth;
         for(int i=0;i<controls.Length;i++)controls[i].Bounds=initial[i];
     }
     public void Dispose(){timer.Dispose();}

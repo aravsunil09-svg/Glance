@@ -16,7 +16,72 @@ class Tests {
     class HoverButton : GlassButton {
         internal void Hover(){OnMouseEnter(EventArgs.Empty);}
     }
+    // Check the composed form, not just isolated controls: a transparent
+    // sibling can paint over a button even when its own rendering is correct.
+    static void CheckLayout(Card card){
+        foreach(Control a in card.Controls){
+            if(!a.Visible)continue;
+            if(!card.ClientRectangle.Contains(a.Bounds))throw new Exception(card.Text+" outside card: "+a.Text);
+            foreach(Control b in card.Controls){
+                if(a==b || !b.Visible)continue;
+                if(a.Bounds.IntersectsWith(b.Bounds))throw new Exception(card.Text+" overlap: "+a.Text+" "+a.Bounds+" / "+b.Text+" "+b.Bounds);
+            }
+            if(a is Panel)foreach(Control child in a.Controls)
+                if(!a.ClientRectangle.Contains(child.Bounds))throw new Exception("Field clipped inside "+card.Text);
+        }
+    }
+    static void CheckFieldEdges(Card card, bool save){
+        using(var shot=new Bitmap(card.Width,card.Height)){
+            card.DrawToBitmap(shot,card.ClientRectangle);
+            int count=0;
+            foreach(Control control in card.Controls){
+                var btn=control as GlassButton;
+                if(!control.Visible || (!(control is Panel) && (btn==null || btn.Symbol!=-3)))continue;
+                count++;
+                using(var face=new Bitmap(control.Width,control.Height)){
+                    control.DrawToBitmap(face,control.ClientRectangle);
+                    for(int y=0;y<card.Px(6);y++)for(int x=0;x<face.Width;x++)
+                    {
+                        // GDI+ rounds gradient channels slightly differently on translated surfaces.
+                        Color a=shot.GetPixel(x+control.Left,y+control.Top),b=face.GetPixel(x,y);
+                        if(Math.Abs(a.R-b.R)>3 || Math.Abs(a.G-b.G)>3 || Math.Abs(a.B-b.B)>3)
+                            throw new Exception("Obscured top edge at "+control.Bounds+" x="+x+" y="+y+" "+a+" vs "+b);
+                    }
+                }
+            }
+            if(count!=4)throw new Exception("Missing settings controls");
+            if(save)shot.Save("custom-settings.png",System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+    static void CheckSettingsLayouts(){
+        int seen=0;
+        foreach(float scale in new[]{.8f,1f,1.25f,1.5f,1.75f,2f})
+        for(int theme=0;theme<Palette.Names.Length;theme++){
+            using(var editor=new ThemeEditor(scale)){
+                editor.TopMost=false;editor.Location=new Point(-20000,-20000);
+                editor.Show();FindButton(editor,Palette.Names[theme]).PerformClick();
+                CheckLayout(editor);editor.Close();
+            }
+            ThemeBook.Current=Palette.Preset(theme);
+            for(int id=0;id<Provider.Names.Length;id++){
+                if(id!=3 && id!=4 && !(scale==1f && theme==4))continue;
+                var profile=new Provider{Index=id,Url=Provider.Urls[id],Model=Provider.Models[id],Key=""};
+                using(var app=new Glance(profile)){
+                    app.EditConnection(card=>{
+                        card.TopMost=false;card.Opacity=0;card.Location=new Point(-20000,-20000);
+                        card.Shown+=(s,e)=>{
+                            CheckLayout(card);
+                            if(id==3)CheckFieldEdges(card,theme==4 && scale==1 && Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1");
+                            seen++;card.Close();
+                        };
+                    },scale);
+                }
+            }
+        }
+        Check(seen==65,"settings layouts and composed field edges across 5 themes and 6 scales");
+    }
     static void CheckButtons(Card card){
+        CheckLayout(card);
         foreach(Control item in card.Controls){
             var button=item as GlassButton;
             if(button==null || !button.Visible)continue;
@@ -173,7 +238,7 @@ class Tests {
             Check(ThemeBook.Saved.Active==0 && Card.Ink.R==12,"Twilight default");
             using(var editor=new ThemeEditor()){
                 editor.TopMost=false;editor.Location=new Point(-20000,-20000);
-                editor.Show();
+                editor.Show();CheckLayout(editor);
                 FindButton(editor,"Slot 2").PerformClick();
                 FindButton(editor,"Bloom").PerformClick();
                 FindButton(editor,"+").PerformClick();
@@ -230,6 +295,7 @@ class Tests {
                 app.EditActions(null,card=>{
                     card.Opacity=0;card.TopMost=false;card.Location=new Point(-20000,-20000);
                     card.Shown+=(s,e)=>{
+                        CheckLayout(card);
                         FindButton(card,"Debug").PerformClick();
                         foreach(Control item in card.Controls)if(item is Panel){
                             var field=(TextBox)item.Controls[0];
@@ -276,6 +342,7 @@ class Tests {
             ChatRecord reopened=Archive.Browse(null,plan,card=>{
                 card.TopMost=false;card.Opacity=0;card.Location=new Point(-20000,-20000);
                 card.Shown+=(s,e)=>{
+                    CheckLayout(card);
                     foreach(Control item in card.Controls)if(item is Panel)item.Controls[0].Text="NEEDLE";
                     if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
                         using(var b=new Bitmap(card.Width,card.Height)){
@@ -289,9 +356,22 @@ class Tests {
             });
             Check(reopened.Turns[0][0]=="Private question" && !reopened.Matches(p),"reopen only with original provider");
             using(var app=new Glance(plan)){
+                using(var synthetic=new Bitmap(100,100)){
+                    app.Review(synthetic,card=>{
+                        card.TopMost=false;card.Opacity=0;card.Location=new Point(-20000,-20000);
+                        card.Shown+=(s,e)=>{
+                            CheckLayout(card);
+                            FindButton(card,"Save text").PerformClick();
+                            CheckLayout(card);
+                            Check(FindButton(card,"Incognito").Visible,"capture privacy control has its own space");
+                            card.Close();
+                        };
+                    });
+                }
                 app.Review(null,card=>{
                     card.TopMost=false;card.Opacity=0;
                     card.Shown+=(s,e)=>{
+                        CheckLayout(card);
                         Check(card.Sidebar && FindButton(card,"Copy answer").Visible,"text-only conversation opens");
                         card.Close();
                     };
@@ -310,6 +390,7 @@ class Tests {
             File.Delete(Path.Combine(Archive.Folder,"preferences.json"));
             Directory.Delete(Archive.Folder);Directory.Delete(themeFolder);
         }
+        CheckSettingsLayouts();
         foreach(var monitor in new[]{new Rectangle(0,0,1366,728),new Rectangle(-1920,0,1920,1040),
                                     new Rectangle(0,0,3440,1400),new Rectangle(0,0,3840,2080)}){
             int scale=monitor.Width==3840?2:1;

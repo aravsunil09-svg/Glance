@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.2")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.3")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -23,7 +23,7 @@ class Glance : Form {
             Keys pending=hotkey.Id==0?CaptureKey.Load():hotkey.Current;
             c.LabelAt("Click the shortcut, then press your new keys.",24,88);
             var record=c.ActionButton(CaptureKey.Display(pending),24,119,432,false);
-            var note=c.LabelAt("Use modifiers with a letter, digit or Space, or F1–F11.",24,169,false,432,54);
+            var note=c.LabelAt("Use modifiers with a letter, digit or Space, or F1–F11.",24,169,false,432,48);
             var reset=c.ActionButton("Reset default",24,222,150,false);
             var save=c.ActionButton("Save",330,222,126,true);
             Action stop=()=>{c.Recording=null;record.Text=CaptureKey.Display(pending);save.Enabled=true;};
@@ -166,12 +166,12 @@ class Glance : Form {
             question.Multiline=true;question.AcceptsReturn=true;question.WordWrap=true;
             question.Parent.Height=c.Px(82);
             question.SetBounds(c.Px(11),c.Px(8),c.Px(410),c.Px(66));
-            c.LabelAt("Button label",24,180);
-            var note=c.LabelAt("Prompt",24,252);
-            var chosen=c.LabelAt("",24,374);
+            c.Caption("Button label",name.Parent);
+            var note=c.Caption("Prompt",question.Parent);
             int current=0;
             var tabs=new GlassButton[4];
             var icons=new GlassButton[ActionIcon.All.Length];
+            Label chosen=null;
             Action render=()=>{
                 for(int i=0;i<4;i++){
                     tabs[i].Text=draft[i][0];
@@ -205,6 +205,7 @@ class Glance : Form {
                 button.Click+=(s,e)=>{draft[current][2]=ActionIcon.All[index].Name;render();};
                 icons[i]=button;
             }
+            chosen=c.Caption("",icons[0],432);
             name.TextChanged+=(s,e)=>{draft[current][0]=name.Text.Trim();render();};
             question.TextChanged+=(s,e)=>draft[current][1]=question.Text.Trim();
             show(0);
@@ -237,21 +238,20 @@ class Glance : Form {
             }
         }catch(Exception){MessageBox.Show("Could not reopen the saved conversation.");}
     }
-    void EditConnection(Action<Card> inspect=null) {
+    internal void EditConnection(Action<Card> inspect=null,float? renderScale=null) {
         ChatRecord reopen=null;
         using(var choices=new NightMenu())
-        using(var c=new Card("Settings",550)) {
-
-            c.LabelAt("Provider",24,90);
-            var list=c.ActionButton("",24,114,432,false,-3);
+        using(var c=new Card("Settings",550,renderScale)) {
+            var list=c.ActionButton("",24,0,432,false,-3);
+            c.FormRow("Provider",list);
             list.AccessibleName="Provider";
             int selected=provider==null?4:provider.Index;
-            var urlLabel=c.LabelAt("Chat completions URL",24,160);
-            var url=c.Field(182);
-            var modelLabel=c.LabelAt("Model ID",24,225);
-            var model=c.Field(250);
-            var keyLabel=c.LabelAt("API key   /   optional for local models",24,292);
-            var key=c.Field(317);
+            var url=c.Field(0);
+            var urlLabel=c.FormRow("Chat completions URL",url.Parent,list);
+            var model=c.Field(0);
+            var modelLabel=c.FormRow("Model ID",model.Parent,url.Parent);
+            var key=c.Field(0);
+            var keyLabel=c.FormRow("API key   /   optional for local models",key.Parent,model.Parent);
             key.UseSystemPasswordChar=true;
             var plan=c.LabelAt("Uses your ChatGPT plan's Codex allowance.",24,165);
             var login=c.ActionButton("Sign in with ChatGPT",24,198,250,true);
@@ -368,6 +368,7 @@ class Glance : Form {
             var preferences=Archive.Options();
             bool incognito=preferences.Incognito;
             var privacy=c.ActionButton("",225,18,138,false);
+            c.TitleBefore(privacy);
             Action showPrivacy=()=>{
                 preferences=Archive.Options();
                 if(preferences.Incognito)incognito=true;
@@ -377,14 +378,14 @@ class Glance : Form {
             };
             showPrivacy();
             privacy.Click+=(s,e)=>{incognito=!incognito;showPrivacy();};
-            var target=c.LabelAt("",24,91,false,280,24);
+            var target=c.LabelAt("",24,91,false,262,24);
             Action refresh=()=>target.Text=provider==null?"Choose a connection in Settings":provider.Index==4?ChatPlan.Name:new Uri(provider.Url).Authority+"   /   "+provider.Model;
             refresh();
             var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,121,432,130);
             preview.BackColor=Color.FromArgb(7,12,33);
             using(var path=Card.Round(0,0,preview.Width,preview.Height,c.Px(6)))preview.Region=new Region(path);
             new OpaquePreview(c,preview);
-            var caption=c.LabelAt(ThemeBook.Current.Liquid?"Quick actions":"QUICK ACTIONS",24,267,false,215);
+            var caption=c.LabelAt(ThemeBook.Current.Liquid?"Quick actions":"QUICK ACTIONS",24,265,false,210);
             caption.Tag="accent";caption.ForeColor=Palette.Visible(Card.Sky,Card.Ink);
             caption.Font=new Font(ThemeBook.Current.Liquid?"Segoe UI Semibold":"Consolas",c.Px(14),FontStyle.Bold,GraphicsUnit.Pixel);
             var hint=c.LabelAt("Sends immediately",241,265,false,215);

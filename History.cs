@@ -126,8 +126,8 @@ internal static class Archive {
                 TextRenderer.DrawText(e.Graphics,list.Items[e.Index].ToString(),c.Font,rect,Palette.TextOn(bg),
                     TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
             };
-            var meta=c.LabelAt("",24,397,false,432,26);
             var body=c.Add(new TextBox{ReadOnly=true,Multiline=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical},24,428,432,137);
+            var meta=c.Caption("",body);
             var delete=c.ActionButton("Delete",24,580,94,false);
             var clear=c.ActionButton("Clear all",126,580,110,false);
             var resume=c.ActionButton("Continue",305,580,151,true);

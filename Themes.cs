@@ -80,25 +80,25 @@ class ThemeEditor : Card {
     GlassButton[] slots=new GlassButton[3],swatches=new GlassButton[6];
     GlassButton skyline;
     Label opacity,info;
-    public ThemeEditor():base("Themes",581){
-        LabelAt("Saved themes",24,90);
+    public ThemeEditor(float? renderScale=null):base("Themes",581,renderScale){
         for(int i=0;i<3;i++){
             int j=i;
             slots[i]=ActionButton("Slot "+(j+1),24+147*i,116,138,false);
             slots[i].Click+=(s,e)=>LoadSlot(j);
         }
-        LabelAt("Start from a preset",24,171);
+        Caption("Saved themes",slots[0],432);
         for(int i=0;i<Palette.Names.Length;i++){
             int j=i;
             var preset=ActionButton(Palette.Names[i],24+81*i,198,i==4?108:75,false);
+            if(i==0)Caption("Start from a preset",preset,432);
             preset.Font=new Font("Segoe UI",Px(14),GraphicsUnit.Pixel);
             preset.Swatch=Palette.Preset(i)[2];
             preset.Click+=(s,e)=>{draft=Palette.Preset(j);Preview();};
         }
         for(int i=0;i<6;i++){
             int j=i,x=24+147*(i%3),y=252+77*(i/3);
-            LabelAt(Palette.Labels[j],x,y,false,141);
             swatches[i]=ActionButton("",x,y+25,138,false);
+            Caption(Palette.Labels[j],swatches[i]);
             swatches[i].AccessibleName=Palette.Labels[j];
             swatches[i].Click+=(s,e)=>{
                 using(var picker=new ColorDialog{FullOpen=true,Color=draft[j],AnyColor=true}){

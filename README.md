@@ -6,7 +6,7 @@ The default Twilight overlay is slightly translucent on Windows and on Linux wit
 
 ## Glance 1.2 beta
 
-[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.2.0-beta.2). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, shortcuts and themes carry over.
+[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.2.0-beta.3). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, shortcuts and themes carry over.
 
 - **Customize the four buttons.** Open Settings → Quick actions, choose one of the four buttons, type a short label and a prompt, then pick one of 12 icons. The button preview updates as you edit. Prompts can span multiple lines. Choose **Save actions** to apply all four buttons. For example, try “Checklist” with “Turn the visible instructions into a checklist.” Reset all restores the defaults when saved. Labels, prompts and icon choices live in actions.json alongside your settings in plain text. Keep secrets out of prompts.
 - **Read replies as they arrive.** After you send, the reply panel opens as a small square along the right edge of the current display. It holds that size while waiting for the first answer, then grows downward with the text and scrolls when it reaches the work area. Some Wayland compositors choose the initial position themselves. Codex and streaming chat-completions endpoints display incremental text. Providers that respond with ordinary JSON display the full answer at once.
@@ -59,7 +59,7 @@ Glance uses GTK 3 and Python 3.9+. The capture window runs on demand and exits w
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_1.2.0-beta.2_all.deb
+    sudo apt install ./glance-overlay_1.2.0-beta.3_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 
