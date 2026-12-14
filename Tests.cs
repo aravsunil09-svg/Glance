@@ -4,10 +4,50 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Windows.Forms;
 class Tests {
+    sealed class FakeGemini : HttpMessageHandler {
+        public int Calls;
+        public int[] Codes;
+        public int RetryAfter;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token){
+            Check(req.RequestUri.AbsoluteUri==Provider.Urls[5] && req.Content.ReadAsStringAsync().Result=="same crop","Gemini retry preserves destination and body");
+            var result=new HttpResponseMessage((HttpStatusCode)Codes[Calls++]);
+            if(RetryAfter>0)result.Headers.RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(RetryAfter));
+            return Task.FromResult(result);
+        }
+    }
+    static void TestBusyGemini(){
+        var p=new Provider{Index=5,Url=Provider.Urls[5],Model=Provider.Models[5],Key="dummy"};
+        var server=new FakeGemini{Codes=new[]{503,503,200}};
+        using(var http=new HttpClient(server)){
+            var waits=new System.Collections.Generic.List<double>();
+            Func<TimeSpan,CancellationToken,Task> delay=(t,token)=>{waits.Add(t.TotalSeconds);return Task.FromResult(true);};
+            int retry=0;
+            using(var res=p.Send(http,"same crop",CancellationToken.None,i=>retry=i,delay).GetAwaiter().GetResult())
+                Check(res.IsSuccessStatusCode && server.Calls==3 && retry==2 && waits.Count==2 &&
+                    waits[0]>=2 && waits[0]<3 && waits[1]>=4,"Gemini recovers after two 503s with backoff");
+            server.Calls=0;server.Codes=new[]{503,503,503};server.RetryAfter=8;
+            using(var res=p.Send(http,"same crop",CancellationToken.None,null,delay).GetAwaiter().GetResult())
+                Check((int)res.StatusCode==503 && server.Calls==3 && waits[2]==8,"Gemini honors Retry-After and caps requests");
+            server.Calls=0;server.RetryAfter=90;
+            using(var res=p.Send(http,"same crop",CancellationToken.None,null,delay).GetAwaiter().GetResult())
+                Check(server.Calls==1,"Gemini never retries early");
+            server.Calls=0;server.RetryAfter=0;server.Codes=new[]{429};
+            using(var res=p.Send(http,"same crop",CancellationToken.None,null,delay).GetAwaiter().GetResult())
+                Check(server.Calls==1 && (int)res.StatusCode==429,"Gemini does not retry quota failures");
+            server.Calls=0;server.Codes=new[]{503};
+            using(var cancelled=new CancellationTokenSource()){
+                try{
+                    p.Send(http,"same crop",cancelled.Token,i=>cancelled.Cancel(),Task.Delay).GetAwaiter().GetResult();
+                    throw new Exception("Ignored cancellation");
+                }catch(OperationCanceledException){Check(server.Calls==1,"Gemini cancellation stops backoff");}
+            }
+        }
+    }
     static void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
     static Button FindButton(Control form,string label){
         foreach(Control item in form.Controls)if(item is Button && item.Text==label)return (Button)item;
@@ -411,6 +451,7 @@ class Tests {
                       saved[1][1]==old[1][1],"custom action label, prompt and icon saved separately");
             }
         }finally{File.Delete(actionPath);Directory.Delete(themeFolder);}
+        TestBusyGemini();
         using(var lookup=Provider.ModelLookup(Provider.Models[5],"dummy-key")){
             Check(lookup.Method.Method=="GET" && lookup.Content==null &&
                   lookup.RequestUri.AbsoluteUri=="https://generativelanguage.googleapis.com/v1beta/models/"+Provider.Models[5] &&

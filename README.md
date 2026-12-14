@@ -4,9 +4,9 @@ Select part of your screen, review the crop, and ask a vision model about it. **
 
 The default Twilight overlay is slightly translucent on Windows and on Linux with a compositor. The selection and screenshot preview stay fully opaque at every theme opacity. Drag the title to move it. Press Esc to close it.
 
-## Glance 1.3.2
+## Glance 1.3.3
 
-[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.3.2). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, capture shortcut and themes carry over. Assign global action keys explicitly after upgrading.
+[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.3.3). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, capture shortcut and themes carry over. Assign global action keys explicitly after upgrading.
 
 - **Capture and send.** In Windows Settings → Action shortcuts, click Not bound beside Explain, press Ctrl+Alt+Space and save. Close Settings. From another app, press those keys and drag over the region. Releasing the mouse sends that crop with the current prompt for the bound slot and opens the reply sidebar. Escape cancels before sending. The regular capture key still opens the four choices. Backspace while recording clears a global binding. Retake and Copy answer remain in-window shortcuts. The four action keys start unassigned, including for upgrades from 1.3.0.
 - **Linux action shortcuts.** In Settings → Action shortcuts, copy a command and bind it with your desktop keyboard settings. For example, bind Ctrl+Alt+Space to **glance --action 1**. Slots 1–4 follow your custom actions in order. The app displays an absolute command for portable installs. Use the desktop keyring for hosted provider keys to avoid entering them each time. On Wayland the system screenshot portal may require approval before the crop selector appears.
@@ -64,7 +64,7 @@ Glance uses GTK 3 and Python 3.9+. The capture window runs on demand and exits w
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_1.3.2_all.deb
+    sudo apt install ./glance-overlay_1.3.3_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 
@@ -100,6 +100,8 @@ Choose a provider in Settings. [Google Gemini](https://ai.google.dev/gemini-api/
 ### Testing Gemini
 
 Choose **Google Gemini**. The preset fills in `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`. Paste a [Google AI Studio API key](https://aistudio.google.com/apikey) in the key field without quotes or a Bearer prefix. Click **Check model** to request [model metadata](https://ai.google.dev/api/models) from Google without sending a prompt or screenshot. This does not check generation quota. Save the connection and try a small, non-sensitive crop.
+
+With the Google Gemini preset, Glance retries HTTP 503 up to twice before streaming starts. It waits about two and four seconds, or longer if Google requests it. A requested delay over a minute ends the attempt. Esc cancels pending retries. Retries send the same crop and prompt to the same model. Glance allows five minutes for Gemini to respond and renews the wait as data arrives. It never automatically replays timed-out requests, partial replies or quota errors. See [Google’s troubleshooting guide](https://ai.google.dev/gemini-api/docs/troubleshooting).
 
 For access errors, check the [key's restrictions](https://ai.google.dev/gemini-api/docs/api-key). For HTTP 429, check the project's [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits). Another [free-tier model](https://ai.google.dev/gemini-api/docs/pricing) to try is `gemini-3.5-flash-lite`. Availability depends on the project and region.
 

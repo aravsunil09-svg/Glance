@@ -21,7 +21,7 @@ public class Provider {
     public int Index;
     public string Url, Model, Key;
     public static string FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Glance","connection.dat");
-    static readonly HttpClient Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) {Timeout=TimeSpan.FromSeconds(120)};
+    static readonly HttpClient Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) {Timeout=Timeout.InfiniteTimeSpan};
     public void Validate() {
         if(Index==4){
             if(Url!="" || Model!=Models[4] || !String.IsNullOrEmpty(Key))throw new ArgumentException("ChatGPT uses Codex sign-in only.");
@@ -40,6 +40,7 @@ public class Provider {
     internal static string GeminiError(int code,string detail){
         string prefix="Gemini HTTP "+code+". ";
         string message=(detail??"").ToLowerInvariant();
+        if(code==503)return prefix+"Service busy or unavailable. Try later.";
         if(code==429)return prefix+"Check this model's quota in AI Studio or try again later.";
         if(code==401 || message.Contains("api_key_invalid") || message.Contains("api key not valid") || message.Contains("api_key_expired"))
             return prefix+"Paste a valid AI Studio key without a Bearer prefix.";
@@ -103,53 +104,92 @@ public class Provider {
     public class Reply { public Choice[] choices {get;set;} }
     public class Choice { public Message delta {get;set;} public Message message {get;set;} }
     public class Message { public string content {get;set;} }
-    public async Task<string> Ask(string question,byte[] png,CancellationToken token,List<string[]> history=null,Action<string> update=null) {
+    // Retry only explicit HTTP 503 responses. Once accepted, a generation
+    // may already be billable even if the stream later times out.
+    internal static TimeSpan Backoff(int attempt,System.Net.Http.Headers.RetryConditionHeaderValue after){
+        var wait=TimeSpan.FromSeconds(2<<attempt)+TimeSpan.FromMilliseconds(Guid.NewGuid().ToByteArray()[0]*3);
+        if(after!=null){
+            var minimum=after.Delta??(after.Date.Value-DateTimeOffset.UtcNow);
+            if(minimum>wait)wait=minimum;
+        }
+        return wait;
+    }
+    internal async Task<HttpResponseMessage> Send(HttpClient client,string body,CancellationToken token,
+            Action<int> retry,Func<TimeSpan,CancellationToken,Task> delay){
+        for(int attempt=0;;attempt++){
+            token.ThrowIfCancellationRequested();
+            using(var req=new HttpRequestMessage(HttpMethod.Post,Url)){
+                if(!String.IsNullOrEmpty(Key))req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Key);
+                req.Content=new StringContent(body,Encoding.UTF8,"application/json");
+                var response=await client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,token);
+                if(Index!=5 || (int)response.StatusCode!=503 || attempt>=2)return response;
+                var wait=Backoff(attempt,response.Headers.RetryAfter);
+                if(wait>TimeSpan.FromSeconds(60))return response;
+                response.Dispose();
+                if(retry!=null)retry(attempt+1);
+                await delay(wait,token);
+            }
+        }
+    }
+    public async Task<string> Ask(string question,byte[] png,CancellationToken token,List<string[]> history=null,Action<string> update=null,Action<int> retry=null) {
         Validate();
         if(Index==4){
             if(history!=null && history.Count>0)
                 question="Earlier question/answer pairs for this crop (context only): "+new JavaScriptSerializer().Serialize(history)+"\nCurrent question: "+question;
             return await ChatPlan.Request(question,png,token,update);
         }
-        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token))
-        using (var req=new HttpRequestMessage(HttpMethod.Post,Url)) {
-            if (!String.IsNullOrEmpty(Key)) req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Key);
-            req.Content=new StringContent(Body(question,png,history),Encoding.UTF8,"application/json");
-            timeout.CancelAfter(TimeSpan.FromMinutes(2));
-            using (var res=await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token))
-            using (timeout.Token.Register(()=>res.Dispose())) {
-                if (!res.IsSuccessStatusCode) {
-                    int code=(int)res.StatusCode;
-                    if(Index==5)throw new InvalidOperationException(GeminiError(code,await res.Content.ReadAsStringAsync()));
-                    throw new InvalidOperationException("HTTP "+code+"  "+(code==401 || code==403 ? "Check your API key and model access." : code==429 ? "Rate limit reached. Check quota or retry later." : "Check the endpoint, vision model ID and image size."));
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
+            timeout.CancelAfter(TimeSpan.FromMinutes(Index==5?5:2));
+            try{
+                using(var res=await Send(Client,Body(question,png,history),timeout.Token,retry,Task.Delay))
+                using(timeout.Token.Register(()=>res.Dispose())){
+                    return await ReadReply(res,timeout,update);
                 }
-                if(res.Content.Headers.ContentType!=null && String.Equals(res.Content.Headers.ContentType.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase)){
-                    var json=new JavaScriptSerializer();
-                    var text=new StringBuilder();
-                    using(var reader=new StreamReader(await res.Content.ReadAsStreamAsync())){
-                        while(true){
-                            string line=await reader.ReadLineAsync();
-                            if(line==null)throw new InvalidOperationException("Stream interrupted. Please retry.");
-                            if(!line.StartsWith("data:"))continue;
-                            string data=line.Substring(5).Trim();
-                            if(data=="[DONE]")break;
-                            var item=json.Deserialize<Reply>(data);
-                            if(item==null || item.choices==null)throw new InvalidOperationException("Provider stream failed.");
-                            if(item.choices.Length==0 || item.choices[0].delta==null)continue;
-                            string chunk=item.choices[0].delta.content;
-                            if(String.IsNullOrEmpty(chunk))continue;
-                            text.Append(chunk);
-                            if(update!=null)update(chunk);
-                        }
-                    }
-                    if(text.ToString().Trim().Length==0)throw new InvalidOperationException("No text returned.");
-                    return text.ToString();
+            }catch(Exception){
+                token.ThrowIfCancellationRequested();
+                if(timeout.IsCancellationRequested){
+                    if(Index==5)throw new InvalidOperationException("Gemini timed out after 5 min without progress.");
+                    throw new OperationCanceledException();
                 }
-                var reply=new JavaScriptSerializer().Deserialize<Reply>(await res.Content.ReadAsStringAsync());
-                if(reply==null || reply.choices==null || reply.choices.Length==0 || reply.choices[0].message==null ||
-                   String.IsNullOrWhiteSpace(reply.choices[0].message.content))
-                    throw new InvalidOperationException("No text returned. Check your model supports images.");
-                return reply.choices[0].message.content;
+                throw;
             }
         }
+    }
+    async Task<string> ReadReply(HttpResponseMessage res,CancellationTokenSource timeout,Action<string> update){
+        if(Index==5)timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        if (!res.IsSuccessStatusCode) {
+            int code=(int)res.StatusCode;
+            if(Index==5 && code==503)throw new InvalidOperationException(GeminiError(code,null));
+            if(Index==5)throw new InvalidOperationException(GeminiError(code,await res.Content.ReadAsStringAsync()));
+            throw new InvalidOperationException("HTTP "+code+"  "+(code==401 || code==403 ? "Check your API key and model access." : code==429 ? "Rate limit reached. Check quota or retry later." : "Check the endpoint, vision model ID and image size."));
+        }
+        if(res.Content.Headers.ContentType!=null && String.Equals(res.Content.Headers.ContentType.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase)){
+            var json=new JavaScriptSerializer();
+            var text=new StringBuilder();
+            using(var reader=new StreamReader(await res.Content.ReadAsStreamAsync())){
+                while(true){
+                    string line=await reader.ReadLineAsync();
+                    if(line==null)throw new InvalidOperationException("Stream interrupted. Please retry.");
+                    if(Index==5)timeout.CancelAfter(TimeSpan.FromMinutes(5));
+                    if(!line.StartsWith("data:"))continue;
+                    string data=line.Substring(5).Trim();
+                    if(data=="[DONE]")break;
+                    var item=json.Deserialize<Reply>(data);
+                    if(item==null || item.choices==null)throw new InvalidOperationException("Provider stream failed.");
+                    if(item.choices.Length==0 || item.choices[0].delta==null)continue;
+                    string chunk=item.choices[0].delta.content;
+                    if(String.IsNullOrEmpty(chunk))continue;
+                    text.Append(chunk);
+                    if(update!=null)update(chunk);
+                }
+            }
+            if(text.ToString().Trim().Length==0)throw new InvalidOperationException("No text returned.");
+            return text.ToString();
+        }
+        var reply=new JavaScriptSerializer().Deserialize<Reply>(await res.Content.ReadAsStringAsync());
+        if(reply==null || reply.choices==null || reply.choices.Length==0 || reply.choices[0].message==null ||
+           String.IsNullOrWhiteSpace(reply.choices[0].message.content))
+            throw new InvalidOperationException("No text returned. Check your model supports images.");
+        return reply.choices[0].message.content;
     }
 }

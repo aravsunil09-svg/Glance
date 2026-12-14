@@ -1214,7 +1214,15 @@ class Glance:
 
             def worker():
                 try:
-                    answer = core.ask(self.connection, self.key, question, png, tuple(history), delta)
+                    def on_retry(attempt):
+                        def display():
+                            if not core.closing.is_set() and self.pending and not streamed:
+                                status.set_text(f"Retry {attempt}/2")
+                            return False
+                        GLib.idle_add(display)
+                    args = (self.connection, self.key, question, png, tuple(history), delta)
+                    answer = (core.ask(*args, retry=on_retry) if self.connection[0] == "Google Gemini"
+                              else core.ask(*args))
                     GLib.idle_add(finish, answer, None)
                 except ValueError as exc:
                     GLib.idle_add(finish, None, str(exc))

@@ -1,6 +1,9 @@
 """Connection, image requests and region geometry. No GUI dependencies."""
 import base64
 import ipaddress
+import random
+import socket
+from email.utils import parsedate_to_datetime
 import json
 import os
 import re
@@ -145,6 +148,8 @@ def gemini_error(code, detail):
     # Avoid displaying raw provider messages, which can contain private data.
     prefix = f"Gemini HTTP {code}. "
     message = detail.lower()
+    if code == 503:
+        return prefix + "Service busy or unavailable. Try later."
     if code == 429:
         return prefix + "Check this model's quota in AI Studio or try again later."
     if code == 401 or any(reason in message for reason in ("api_key_invalid", "api key not valid", "api_key_expired")):
@@ -178,7 +183,40 @@ def check_gemini(model, key):
     return "Google accepted the key and found the model. Generation quota was not tested."
 
 
-def ask(connection, key, prompt, png, history=(), update=None):
+def backoff(attempt, retry_after):
+    delay = 2 ** (attempt + 1) + random.uniform(0, .75)
+    if retry_after:
+        try:
+            minimum = (int(retry_after) if retry_after.isdigit() else
+                       parsedate_to_datetime(retry_after).timestamp() - time.time())
+            delay = max(delay, minimum)
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return delay
+
+
+def open_generation(req, gemini, retry):
+    # Never replay a generation on a timeout or after accepting its stream.
+    opener = request.build_opener(NoRedirect())
+    for attempt in range(3):
+        if gemini and closing.is_set():
+            raise OSError("Cancelled")
+        try:
+            return opener.open(req, timeout=300 if gemini else 120)
+        except error.HTTPError as exc:
+            if not gemini or exc.code != 503 or attempt == 2:
+                raise
+            delay = backoff(attempt, (exc.headers or {}).get("Retry-After"))
+            if delay > 60:
+                raise
+            exc.close()
+            if retry:
+                retry(attempt + 1)
+            if closing.wait(delay):
+                raise OSError("Cancelled")
+
+
+def ask(connection, key, prompt, png, history=(), update=None, retry=None):
     name, url, model = connection
     validate(*connection)
     if name == PLAN:
@@ -205,7 +243,7 @@ def ask(connection, key, prompt, png, history=(), update=None):
     if key:
         req.add_unredirected_header("Authorization", "Bearer " + key)
     try:
-        with request.build_opener(NoRedirect()).open(req, timeout=120) as response:
+        with open_generation(req, name == "Google Gemini", retry) as response:
             if response.headers.get_content_type() == "text/event-stream":
                 chunks = []
                 for line in response:
@@ -229,10 +267,14 @@ def ask(connection, key, prompt, png, history=(), update=None):
             raise ValueError
         return text
     except error.HTTPError as exc:
-        if name == "Google Gemini":
-            raise ValueError(gemini_error(exc.code, exc.read(16384).decode("utf8", "replace"))) from None
-        raise ValueError(f"HTTP {exc.code}. Check your access, model and quota.") from None
-    except (OSError, error.URLError):
+        with exc:
+            if name == "Google Gemini":
+                detail = "" if exc.code == 503 else exc.read(16384).decode("utf8", "replace")
+                raise ValueError(gemini_error(exc.code, detail)) from None
+            raise ValueError(f"HTTP {exc.code}. Check your access, model and quota.") from None
+    except (OSError, error.URLError) as exc:
+        if name == "Google Gemini" and isinstance(getattr(exc, "reason", exc), (socket.timeout, TimeoutError)):
+            raise ValueError("Gemini timed out after 5 min without progress.") from None
         raise ValueError("Cannot reach the model. Check the endpoint and network.") from None
     except (KeyError, IndexError, TypeError, ValueError):
         raise ValueError("Expected a text reply from a vision model.") from None
@@ -305,7 +347,7 @@ def stream_plan(process, prompt, png, update):
         process.stdin.flush()
 
     send(id=1, method="initialize", params={"clientInfo": {
-        "name": "glance", "title": "Glance", "version": "1.3.2"}})
+        "name": "glance", "title": "Glance", "version": "1.3.3"}})
     chunks = []
     for line in process.stdout:
         event = json.loads(line)

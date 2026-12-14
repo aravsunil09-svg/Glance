@@ -1,4 +1,6 @@
 import json
+import io
+from urllib.error import HTTPError
 import os
 import tempfile
 import threading
@@ -234,6 +236,54 @@ else:
             self.assertEqual(req.get_header("X-goog-api-key"), "dummy-key")
         self.assertIn("quota", core.gemini_error(429, ""))
         self.assertNotIn("dummy-key", core.gemini_error(400, "API_KEY_INVALID dummy-key"))
+
+    def test_busy_gemini(self):
+        def failure(code, seconds="0"):
+            return HTTPError("https://example.invalid", code, "failed", {"Retry-After": seconds}, io.BytesIO(b"secret"))
+
+        args = (["Google Gemini", *core.PRESETS["Google Gemini"]], "dummy", "explain", b"image")
+        with patch("core.request.build_opener") as opener, patch.object(core.closing, "wait", return_value=False) as wait:
+            send = opener.return_value.open
+            response = send.return_value
+            response.__enter__.return_value.read.return_value = self.server.body
+            send.side_effect = [failure(503), failure(503, "8"), response]
+            retries = []
+            self.assertEqual(core.ask(*args, retry=retries.append), "sample")
+            self.assertEqual(retries, [1, 2])
+            self.assertEqual(send.call_count, 3)
+            self.assertEqual(send.call_args.kwargs["timeout"], 300)
+            self.assertGreaterEqual(wait.call_args_list[0].args[0], 2)
+            self.assertEqual(wait.call_args.args[0], 8)
+            for code, count in [(503, 3), (429, 1), (401, 1)]:
+                send.reset_mock()
+                send.side_effect = [failure(code) for _ in range(count)]
+                with self.assertRaisesRegex(ValueError, str(code)):
+                    core.ask(*args)
+                self.assertEqual(send.call_count, count)
+            send.side_effect = [failure(503, "90")]
+            with self.assertRaisesRegex(ValueError, "503"):
+                core.ask(*args)
+            def incomplete():
+                yield b'data: {"choices":[{"delta":{"content":"partial"}}]}\n'
+                raise TimeoutError()
+
+            send.reset_mock()
+            stream = response.__enter__.return_value
+            stream.headers.get_content_type.return_value = "text/event-stream"
+            stream.__iter__.side_effect = incomplete
+            send.side_effect = [response]
+            chunks = []
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                core.ask(*args, update=chunks.append)
+            self.assertEqual(chunks, ["partial"])
+            self.assertEqual(send.call_count, 1)
+            send.side_effect = [TimeoutError()]
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                core.ask(*args)
+            send.side_effect = [failure(503)]
+            wait.return_value = True
+            with self.assertRaises(ValueError):
+                core.ask(*args)
 
     def test_hosted_vision(self):
         for name in ("Google Gemini", "Anthropic Claude"):

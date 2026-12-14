@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.3.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -489,6 +489,8 @@ class Glance : Form {
                         if(c.IsDisposed || cancel.IsCancellationRequested)return;
                         if(!started){panel.Status("Writing…");started=true;}
                         panel.QueueText(chunk);
+                    },attempt=>{
+                        if(!c.IsDisposed && !cancel.IsCancellationRequested)panel.Status("Retry "+attempt+"/2");
                     });
                     if(cancel.IsCancellationRequested)return;
                     last=text;

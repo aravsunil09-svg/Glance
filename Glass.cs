@@ -621,7 +621,7 @@ sealed class ReplyPanel : IDisposable {
         // Transparent WinForms labels still cover sibling controls in their bounds.
         int right=card.CloseButton.Left-card.Px(14);
         int width=card.Px(104);
-        foreach(string value in new[]{"Thinking…","Writing…","Complete","Retry"})
+        foreach(string value in new[]{"Thinking…","Writing…","Complete","Retry","Retry 2/2"})
             width=Math.Max(width,TextRenderer.MeasureText(value,status.Font).Width+card.Px(8));
         status.SetBounds(right-width,card.Px(21),width,card.Px(34));
         card.TitleBefore(status);
