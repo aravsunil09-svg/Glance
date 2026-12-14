@@ -1,0 +1,68 @@
+name: Publish Glance v1.2.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-120stable.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.event.before == '8de3aa7900301cd1f96878499ce5db39c6fbb0df'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 8de3aa7900301cd1f96878499ce5db39c6fbb0df
+    steps:
+      - name: Fetch tested builds and publish verified downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh run view 49306651078 --json headSha,conclusion --jq '.headSha + " " + .conclusion')" = "$TARGET success"
+          gh run download 49306651078 --name Glance-Windows --dir packages
+          gh run download 49306651078 --name Glance-Linux --dir packages
+          cd packages
+          files=(Glance.exe glance-overlay_1.2.0_all.deb Glance-1.2.0-linux.tar.gz)
+          for f in "${files[@]}"; do test -s "$f"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ### Glance 1.2
+          Customize all four quick actions with your own prompts and icons.
+
+          In Google Gemini settings, **Check model** requests model details from Google without uploading a screenshot or generating text. This does not test generation quota. For a lighter model, enter **gemini-3.5-flash-lite** in **Model ID** and save.
+
+          ### Windows layout fixes
+          Settings now stacks each label and field together using the actual text height. This keeps the top edges of Provider, Chat completions URL, Model ID and API key visible at fractional display scales. The same spacing rules apply to the theme editor, quick actions and history. The capture header now reserves room for the privacy control.
+
+          Includes regression tests for overlapping controls and field edges across five themes and six screen scales.
+
+          ### Google Gemini and Anthropic Claude
+          Choose a provider in Settings, enter the provider's API key and save. Both presets include editable vision model IDs and support streaming. Provider API charges may apply.
+
+          ### Encrypted local chat history
+          History starts off. Open **Settings → Chat history** on Windows or **glance --history** on Linux. Choose **Save text** or **Save text + crop**, choose 7, 30 or 90 days, and apply the settings. Search prompts and answers, continue a chat, delete a chat, or clear all chats. Incognito pauses local saving.
+
+          A follow-up sends recent context to the original provider and endpoint using the current account and model. It includes the crop only if available. Closing the app does not affect provider retention. Earlier unsaved chats cannot be restored.
+
+          Linux history requires python3-cryptography, libsecret-tools and an unlocked Secret Service keyring. Windows uses DPAPI. See the [history guide](https://github.com/aravsunil09-svg/Glance/blob/v1.2.0/README.md#chat-history).
+
+          ### Windows
+          Download **Glance.exe** and open it on Windows 10 or 11 with .NET Framework 4.8. The executable is unsigned. Save a connection, then press **Ctrl + Shift + Space** or your saved shortcut.
+
+          ### Linux
+          - **Debian / Ubuntu** — Download the .deb and run `sudo apt install ./glance-overlay_1.2.0_all.deb` from its directory. Assign `glance` to a desktop shortcut.
+          - **Other distributions** — Extract the .tar.gz and run `/usr/bin/python3 glance/glance.py` with GTK 3, PyGObject and Cairo installed. See the [setup guide](https://github.com/aravsunil09-svg/Glance/blob/v1.2.0/README.md#linux) for dependencies.
+
+          If upgrading on Windows, quit the previous version from the tray first. Saved providers remain selected until changed.
+
+          Built by [Desktop checks](https://github.com/aravsunil09-svg/Glance/actions/runs/49306651078). Automated tests used synthetic data and simulated Codex sign-in. Live provider requests and real Wayland capture still need testing.
+          NOTES
+          gh release create v1.2.0 --latest --target "$TARGET" --title "Glance v1.2.0" --notes-file notes.md "${files[@]}" SHA256SUMS.txt
+          gh release view v1.2.0 --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,files:[.assets[].name]}'
+          gh release view --json tagName,isPrerelease,isDraft
+          gh release download v1.2.0 --dir verify
+          cmp SHA256SUMS.txt verify/SHA256SUMS.txt
+          cd verify
+          sha256sum -c SHA256SUMS.txt
