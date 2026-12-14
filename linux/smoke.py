@@ -89,6 +89,11 @@ with tempfile.TemporaryDirectory() as directory:
             while app.pending and time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
             assert not app.pending
+            while app.window.get_size()[0] > 416 and time.monotonic() < deadline:
+                Gtk.main_iteration_do(False)
+                time.sleep(.002)
+            width, height = app.window.get_size()
+            assert height > width and width <= 416, (width, height)
             ask.assert_called_once()
             assert ask.call_args.args[2] == question
             assert ask.call_args.args[3].startswith(b"\x89PNG")
@@ -116,7 +121,7 @@ with tempfile.TemporaryDirectory() as directory:
             time.sleep(.002)
         width, height = app.window.get_size()
         assert height == area.height-32, (width, height, area.height)
-        assert width == area.width//2-32, (width, area.width)
+        assert 374 <= width <= 416 and height > width, (width, height)
         assert app.window.get_position()[0] == area.x + area.width-width-16
         print("GTK streaming sidebar placement and growth passed")
     print("GTK one-click requests, duplicate protection and responses passed")

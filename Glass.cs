@@ -451,7 +451,7 @@ sealed class ReplyPanel : IDisposable {
     readonly Rectangle[] initial;
     readonly Control[] controls;
     Rectangle home,area;
-    int goal;
+    int goal,openingHeight;
     public ReplyPanel(Card card,RichTextBox text,TextBox input,Control send,Control copy,Control retake,Control target){
         this.card=card;this.text=text;this.prompt=input.Parent;
         this.send=send;this.copy=copy;this.retake=retake;this.target=target;
@@ -463,7 +463,8 @@ sealed class ReplyPanel : IDisposable {
         state.Visible=false;
         text.ContentsResized+=(s,e)=>{
             if(!card.Sidebar)return;
-            int next=Math.Min(area.Height,card.Px(266)+e.NewRectangle.Height);
+            int content=e.NewRectangle.Height;
+            int next=Math.Min(area.Height,Math.Max(card.Px(266)+content,openingHeight+content/3));
             if(next>goal){goal=next;timer.Start();}
         };
         timer.Tick+=(s,e)=>{
@@ -472,16 +473,21 @@ sealed class ReplyPanel : IDisposable {
             if(height>=goal)timer.Stop();
         };
     }
-    public static Rectangle Dock(Rectangle screen,int inset,int minWidth){
-        int width=Math.Min(screen.Width-inset*2,Math.Max(minWidth,screen.Width/2-inset*2));
+    public static Rectangle Dock(Rectangle screen,int inset,int preferredWidth){
+        // Size the column by reading width and available height, never by monitor width alone.
+        int width=Math.Min(screen.Width-2*inset,Math.Min(preferredWidth,
+            Math.Max(preferredWidth*9/10,(screen.Height-2*inset)*3/5)));
         return new Rectangle(screen.Right-inset-width,screen.Top+inset,width,screen.Height-2*inset);
+    }
+    public static int InitialHeight(Rectangle bounds){
+        return Math.Min(bounds.Height,Math.Max(bounds.Width*3/2,bounds.Height*2/3));
     }
     public void Open(){
         state.Text="Thinking…";
         if(card.Sidebar)return;
         home=card.Bounds;
-        area=Dock(Screen.FromControl(card).WorkingArea,card.Px(16),card.Px(398));
-        goal=Math.Min(area.Height,card.Px(320));
+        area=Dock(Screen.FromControl(card).WorkingArea,card.Px(16),card.Px(416));
+        goal=openingHeight=InitialHeight(area);
         text.BackColor=Card.Surface;text.ForeColor=Palette.TextOn(Card.Surface);
         Layout(goal);
         state.Visible=true;
@@ -492,6 +498,7 @@ sealed class ReplyPanel : IDisposable {
         int w=area.Width,margin=card.Px(24);
         card.SuspendLayout();
         card.ResizePanel(new Rectangle(area.Location,new Size(w,height)),true);
+        state.Width=card.Px(102);
         state.Left=w-card.Px(76)-state.Width;
         target.Width=w-2*margin;
         text.SetBounds(card.Px(36),card.Px(130),w-card.Px(72),height-card.Px(260));

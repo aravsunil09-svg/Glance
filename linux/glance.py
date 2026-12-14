@@ -572,7 +572,7 @@ class Glance:
         choices.set_homogeneous(True)
         scroll = add(box, Gtk.ScrolledWindow(), True)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_size_request(340, 76)
+        scroll.set_size_request(320, 76)
         view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                             left_margin=8, right_margin=8, top_margin=8, bottom_margin=8, pixels_below_lines=3)
         scroll.add(view)
@@ -591,11 +591,11 @@ class Glance:
             screen = self.window.get_display()
             monitor = screen.get_monitor_at_window(self.window.get_window())
             area = monitor.get_workarea()
-            width = min(area.width - 32, max(398, area.width // 2 - 32))
+            width = min(area.width - 32, 416, max(374, (area.height - 32) * 3 // 5))
             top = area.y + 16
             left = area.x + area.width - width - 16
-            height = min(320, area.height - 32)
-            dock = [width, height, area.height - 32]
+            height = min(area.height - 32, max(width * 3 // 2, (area.height - 32) * 2 // 3))
+            dock = [width, height, area.height - 32, height]
             self.window.set_position(Gtk.WindowPosition.NONE)
             self.window.resize(width, height)
             self.window.move(left, top)
@@ -605,11 +605,12 @@ class Glance:
             if not dock or core.closing.is_set() or box != self.window.get_child():
                 growing = False
                 return False
-            width, height, limit = dock
+            width, height, limit, opening = dock
             end = buf.get_end_iter()
             rect = view.get_iter_location(end)
             chrome = self.window.get_size()[1] - scroll.get_allocated_height()
-            desired = min(limit, chrome + rect.y + rect.height + 32)
+            content = rect.y + rect.height
+            desired = min(limit, max(chrome + content + 32, opening + content // 3))
             if desired > height:
                 dock[1] = min(desired, height + max(6, (desired-height)//3))
                 self.window.resize(width, dock[1])
