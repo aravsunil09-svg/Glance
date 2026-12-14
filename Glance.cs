@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -304,6 +304,7 @@ class Glance : Form {
             var preview=c.Add(new PictureBox {Image=image,SizeMode=PictureBoxSizeMode.Zoom},24,121,432,130);
             preview.BackColor=Color.FromArgb(7,12,33);
             using(var path=Card.Round(0,0,preview.Width,preview.Height,c.Px(6)))preview.Region=new Region(path);
+            new OpaquePreview(c,preview);
             var caption=c.LabelAt(ThemeBook.Current.Liquid?"Quick actions":"QUICK ACTIONS",24,267,false,215);
             caption.Tag="accent";caption.ForeColor=Palette.Visible(Card.Sky,Card.Ink);
             caption.Font=new Font(ThemeBook.Current.Liquid?"Segoe UI Semibold":"Consolas",c.Px(14),FontStyle.Bold,GraphicsUnit.Pixel);
@@ -421,15 +422,23 @@ class Selector : Form {
     }
     public Bitmap Crop(){return frame.Clone(region,frame.PixelFormat);}
     protected override void Dispose(bool disposing){if(disposing && frame!=null){frame.Dispose();frame=null;}base.Dispose(disposing);}
+    internal static void DrawSelection(Graphics g,Bitmap frame,Rectangle region){
+        g.DrawImageUnscaled(frame,0,0);
+        var saved=g.Save();
+        bool selected=region.Width>0 && region.Height>0;
+        if(selected)g.ExcludeClip(region);
+        using(var shade=new SolidBrush(Color.FromArgb(133,Card.Ink)))
+            g.FillRectangle(shade,0,0,frame.Width,frame.Height);
+        if(selected){
+            region.Inflate(1,1);
+            using(var pen=new Pen(Card.Sky,2))g.DrawRectangle(pen,region);
+        }
+        g.Restore(saved);
+    }
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
-        g.DrawImageUnscaled(frame,0,0);
-        using(var shade=new SolidBrush(Color.FromArgb(133,Card.Ink)))g.FillRectangle(shade,ClientRectangle);
-        if(dragging){
-            if(region.Width<1 || region.Height<1)return;
-            g.DrawImage(frame,region,region,GraphicsUnit.Pixel);
-            using(var pen=new Pen(Card.Sky,2))g.DrawRectangle(pen,region);
-        } else {
+        DrawSelection(g,frame,dragging?region:Rectangle.Empty);
+        if(!dragging){
             var area=RectangleToClient(Screen.FromPoint(Cursor.Position).WorkingArea);
             var box=new Rectangle(area.Left+area.Width/2-165,area.Top+32,330,42);
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;

@@ -204,6 +204,14 @@ class Tests {
             ThemeBook.Load();
         }
         ThemeBook.Current=Palette.Preset(4);
+        using(var source=new Bitmap(32,32))
+        using(var output=new Bitmap(32,32)){
+            using(var g=Graphics.FromImage(source))g.Clear(Color.CornflowerBlue);
+            using(var g=Graphics.FromImage(output))Selector.DrawSelection(g,source,new Rectangle(5,6,13,16));
+            for(int y=6;y<22;y++)for(int x=5;x<18;x++)
+                if(output.GetPixel(x,y)!=source.GetPixel(x,y))throw new Exception("Tint inside selection");
+            Check(output.GetPixel(0,0)!=source.GetPixel(0,0),"only outside of selection is shaded");
+        }
         using(var app=new Glance(plan))
         using(var crop=new Bitmap(530,185)){
             using(var g=Graphics.FromImage(crop)){
@@ -244,6 +252,11 @@ class Tests {
                         bool followed=false;
                         var start=DateTime.UtcNow;
                         card.Shown+=(s,e)=>{
+                            var preview=(OpaquePreview)Array.Find(card.OwnedForms,f=>f is OpaquePreview);
+                            Check(preview!=null && preview.Visible && preview.Opacity==1,"fully opaque preview");
+                            var pos=preview.Location;
+                            card.Left+=14;
+                            Check(preview.Left==pos.X+14,"preview follows card");
                             var btn=FindButton(card,name);
                             if(name=="Explain")CheckButtons(card);
                             if(name=="Explain" && Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
@@ -256,6 +269,7 @@ class Tests {
                                 if(item is Panel)foreach(Control child in item.Controls)if(child is TextBox)child.Text="test question";
                             btn.PerformClick();
                             btn.PerformClick();
+                            Check(!preview.Visible,"preview hides when sending");
                             timer.Start();
                         };
                         timer.Tick+=(s,e)=>{

@@ -95,6 +95,39 @@ def resize(image, max_width, max_height):
                               GdkPixbuf.InterpType.BILINEAR)
 
 
+def opaque_image(image):
+    if not image.get_has_alpha():
+        return image
+    w, h = image.get_width(), image.get_height()
+    rgb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, w, h)
+    rgb.fill(0x070c21ff)
+    image.composite(rgb, 0, 0, w, h, 0, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
+    return rgb
+
+
+def draw_selection(cr, shown, start, end, theme):
+    Gdk.cairo_set_source_pixbuf(cr, shown, 0, 0)
+    cr.paint()
+    if not start or not end:
+        return
+    x, right = sorted((start[0], end[0]))
+    y, bottom = sorted((start[1], end[1]))
+    if x == right or y == bottom:
+        return
+    # Only the exterior gets shaded. Keep the border outside the crop too.
+    cr.save()
+    cr.rectangle(0, 0, shown.get_width(), shown.get_height())
+    cr.rectangle(right, y, x - right, bottom - y)
+    cr.clip()
+    cr.set_source_rgba(0, 0, 0, .42)
+    cr.paint()
+    cr.rectangle(x - 1, y - 1, right - x + 2, bottom - y + 2)
+    cr.set_source_rgb(*themes.rgb(theme["Colors"][3]))
+    cr.set_line_width(2)
+    cr.stroke()
+    cr.restore()
+
+
 class Glance:
     def __init__(self):
         self.window = Gtk.Window(title="Glance")
@@ -480,7 +513,7 @@ class Glance:
         screen = Gdk.Display.get_default()
         monitor = screen.get_primary_monitor() or screen.get_monitor(0)
         area = monitor.get_workarea()
-        shown = resize(image, min(1500, area.width - 100), max(120, area.height - 220))
+        shown = opaque_image(resize(image, min(1500, area.width - 100), max(120, area.height - 220)))
         w, h = shown.get_width(), shown.get_height()
         box = self.page("Drag to select  ·  Esc to cancel", max(w + 36, 380))
         canvas = add(box, Gtk.DrawingArea())
@@ -492,16 +525,7 @@ class Glance:
         start = end = None
 
         def draw(_, cr):
-            Gdk.cairo_set_source_pixbuf(cr, shown, 0, 0)
-            cr.paint()
-            if start and end:
-                x, y = start
-                cr.rectangle(x, y, end[0] - x, end[1] - y)
-                cr.set_source_rgba(*themes.rgb(self.theme["Colors"][3]), .18)
-                cr.fill_preserve()
-                cr.set_source_rgb(*themes.rgb(self.theme["Colors"][3]))
-                cr.set_line_width(2)
-                cr.stroke()
+            draw_selection(cr, shown, start, end, self.theme)
 
         def press(_, event):
             nonlocal start, end
@@ -540,7 +564,7 @@ class Glance:
         self.image = image
         label(box, core.validate(*self.connection) + "   /   " + self.connection[2])
         history = []
-        preview = add(box, Gtk.Image.new_from_pixbuf(resize(image, 440, 190)))
+        preview = add(box, Gtk.Image.new_from_pixbuf(opaque_image(resize(image, 440, 190))))
         hint = label(box, "Quick actions  ·  Sends immediately" if self.theme.get("Liquid") else "QUICK ACTIONS  /  Sends immediately")
         hint.get_style_context().add_class("hint")
         choices = add(box, row())

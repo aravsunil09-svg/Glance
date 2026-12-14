@@ -3,9 +3,10 @@ from unittest.mock import patch
 import tempfile
 from pathlib import Path
 import time
+import cairo
 import core
 import themes
-from glance import Glance, Gtk, GdkPixbuf, CSS
+from glance import Glance, Gtk, GdkPixbuf, CSS, opaque_image, draw_selection
 
 style = Gtk.CssProvider()
 style.load_from_data(CSS)
@@ -65,6 +66,18 @@ with tempfile.TemporaryDirectory() as directory:
     app.connection = ["Ollama", *core.PRESETS["Ollama"]]
     image = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 500, 300)
     image.fill(0x73ebbfff)
+    alpha = image.add_alpha(False, 0, 0, 0)
+    alpha.fill(0x73ebbf60)
+    assert not opaque_image(alpha).get_has_alpha()
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 500, 300)
+    cr = cairo.Context(surface)
+    draw_selection(cr, image, (90, 90), (10, 10), app.theme)
+    data = bytes(surface.get_data())
+    for x, y in [(10, 10), (50, 50), (89, 89)]:
+        offset = y * surface.get_stride() + x * 4
+        assert data[offset:offset+4] == bytes.fromhex("bfeb73ff")
+    assert data[:4] != bytes.fromhex("bfeb73ff")
+    print("Opaque crop and exterior shading passed")
     app.select(image)
     click("Use entire preview")
     for name, question in core.PROMPTS.items():

@@ -8,7 +8,7 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 OUT.mkdir(parents=True, exist_ok=True)
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 def read(name):

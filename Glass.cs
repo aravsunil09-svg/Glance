@@ -138,6 +138,41 @@ class QuestionField : TextBox {
     protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);Invalidate();}
 }
 
+// WinForms applies Form.Opacity to every child control. Keep the image on
+// a separate owned surface, leaving the rest of the card at theme opacity.
+sealed class OpaquePreview : Form {
+    readonly PictureBox slot;
+    protected override bool ShowWithoutActivation {get{return true;}}
+    protected override CreateParams CreateParams {
+        get{
+            var cp=base.CreateParams;
+            cp.ExStyle|=0x08000000 | 0x80; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            return cp;
+        }
+    }
+    public OpaquePreview(Card card,PictureBox slot){
+        this.slot=slot;
+        FormBorderStyle=FormBorderStyle.None;
+        ShowInTaskbar=false;
+        StartPosition=FormStartPosition.Manual;
+        AutoScaleMode=AutoScaleMode.None;
+        BackColor=slot.BackColor;
+        Controls.Add(new PictureBox{Dock=DockStyle.Fill,Image=slot.Image,SizeMode=slot.SizeMode,BackColor=slot.BackColor});
+        Region=slot.Region.Clone();
+        Owner=card;
+        card.Shown+=Sync;
+        card.LocationChanged+=Sync;
+        card.VisibleChanged+=Sync;
+        slot.VisibleChanged+=Sync;
+    }
+    void Sync(object sender,EventArgs e){
+        if(IsDisposed || Disposing || Owner==null)return;
+        if(!slot.Visible || !Owner.Visible){Hide();return;}
+        Bounds=slot.RectangleToScreen(slot.ClientRectangle);
+        if(!Visible)Show();
+    }
+}
+
 class Card : Form {
     public static Color Ink {get{return ThemeBook.Current[0];}}
     public static Color Surface {get{return ThemeBook.Current[1];}}
