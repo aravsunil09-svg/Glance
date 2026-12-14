@@ -81,7 +81,24 @@ with tempfile.TemporaryDirectory() as directory:
     print("Opaque crop and exterior shading passed")
     app.select(image)
     click("Use entire preview")
-    for name, question in core.PROMPTS.items():
+    def customize(dialog, tabs, name, prompt, icons):
+        try:
+            tabs[3].clicked()
+            name.set_text("Tasks")
+            prompt.set_text("List tasks.\nKeep dates.")
+            for icon in icons.values():
+                icon.clicked()
+            icons["Checklist"].clicked()
+            next(b for b in buttons(dialog) if b.get_label() == "Save actions").clicked()
+        except Exception:
+            dialog.response(Gtk.ResponseType.CANCEL)
+            raise
+        return False
+
+    app.edit_actions(customize)
+    assert core.actions()[3] == ["Tasks", "List tasks.\nKeep dates.", "Checklist"]
+    print("GTK action icon editor and persistence passed")
+    for name, question, _ in core.actions():
         app.review(image)
         with patch("core.ask", return_value="OK") as ask:
             click(name)

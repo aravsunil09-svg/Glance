@@ -23,10 +23,39 @@ class NightMenu : ContextMenuStrip {
     public NightMenu(){Renderer=new Theme();ShowImageMargin=false;BackColor=Card.Ink;ForeColor=Color.White;}
 }
 
+// Shared with GTK. Three numbers describe a circle, longer arrays are polylines.
+public sealed class ActionIcon {
+    public string Name {get;set;}
+    public int[][] Paths {get;set;}
+    public static readonly ActionIcon[] All=Read();
+    static ActionIcon[] Read(){
+        using(var reader=new StreamReader(typeof(ActionIcon).Assembly.GetManifestResourceStream("icons.json")))
+            return new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<ActionIcon[]>(reader.ReadToEnd());
+    }
+    public static int Index(string name,int fallback){
+        int i=Array.FindIndex(All,x=>x.Name==name);
+        return i<0?fallback:i;
+    }
+    public void Draw(Graphics g,Color color){
+        using(var p=new Pen(color,1.8f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
+            foreach(var path in Paths){
+                if(path.Length==3){
+                    int r=path[2];g.DrawEllipse(p,path[0]-r,path[1]-r,2*r,2*r);
+                }else{
+                    var points=new Point[path.Length/2];
+                    for(int i=0;i<points.Length;i++)points[i]=new Point(path[i*2],path[i*2+1]);
+                    g.DrawLines(p,points);
+                }
+            }
+        }
+    }
+}
+
 class GlassButton : Button {
     internal bool Primary;
     internal Color Swatch {get;set;}
-    internal int Symbol=-1;
+    internal int Symbol=-1,Accent=-1;
+    internal bool IconOnly;
     bool over,pressed;
     public GlassButton(){
         FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;Cursor=Cursors.Hand;
@@ -92,35 +121,21 @@ class GlassButton : Button {
         }
         if(Symbol>=0){
             var state=g.Save();
-            g.TranslateTransform(Width*.5f,Height*.33f);
+            g.TranslateTransform(Width*.5f,Height*(IconOnly?.5f:.33f));
             g.ScaleTransform(Font.Size/15,Font.Size/15);
-            Icon(g,Symbol,Enabled?Palette.Visible(Card.Accents[Symbol],fill):fg);
+            int accent=Accent<0?Symbol%4:Accent;
+            ActionIcon.All[Symbol].Draw(g,Enabled && !Primary?Palette.Visible(Card.Accents[accent],fill):fg);
             g.Restore(state);
+            if(IconOnly)return;
             area.Y=Height/2;area.Height=Height*2/5;
         }
         if(pressed)area.Offset(0,1);
         TextRenderer.DrawText(g,Text,Font,area,fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
     }
-    internal static void Icon(Graphics g,int id,Color color){
-        using(var p=new Pen(color,1.8f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
-            if(id==0){
-                g.DrawPolygon(p,new Point[]{new Point(-2,-10),new Point(1,-3),new Point(8,0),new Point(1,3),new Point(-2,10),new Point(-5,3),new Point(-11,0),new Point(-5,-3)});
-                g.DrawLine(p,8,-10,8,-6);g.DrawLine(p,6,-8,10,-8);
-            } else if(id==1 || id==4){
-                for(int i=0;i<4;i++){g.DrawLine(p,-10,-5,-10,-10);g.DrawLine(p,-10,-10,-5,-10);g.RotateTransform(90);}
-                if(id==1){g.DrawLine(p,-5,-4,5,-4);g.DrawLine(p,0,-4,0,5);g.DrawLine(p,-3,5,3,5);}
-                else {g.DrawEllipse(p,-4,-4,8,8);g.DrawLine(p,0,-1,0,1);}
-            } else if(id==2){
-                g.DrawLine(p,-11,-6,2,-6);g.DrawLine(p,-5,-10,-5,-6);
-                g.DrawBezier(p,0,-6,-1,0,-5,4,-11,6);g.DrawLine(p,-8,-3,-3,2);
-                g.DrawLine(p,0,9,5,-3);g.DrawLine(p,5,-3,10,9);g.DrawLine(p,2,5,8,5);
-            } else {
-                g.DrawEllipse(p,-6,-6,12,15);g.DrawLine(p,-5,-1,5,-1);g.DrawLine(p,0,0,0,8);
-                foreach(int x in new[]{-1,1}){
-                    g.DrawLine(p,2*x,-6,5*x,-10);
-                    for(int y=-1;y<=1;y++)g.DrawLine(p,6*x,2+y*4,10*x,2+y*7);
-                }
-            }
+    internal static void Logo(Graphics g,Color color){
+        using(var p=new Pen(color,1.8f){StartCap=LineCap.Round,EndCap=LineCap.Round}){
+            for(int i=0;i<4;i++){g.DrawLine(p,-10,-5,-10,-10);g.DrawLine(p,-10,-10,-5,-10);g.RotateTransform(90);}
+            g.DrawEllipse(p,-4,-4,8,8);g.DrawLine(p,0,-1,0,1);
         }
     }
 }
@@ -425,7 +440,7 @@ class Card : Form {
                 if(Sidebar || !liquid)using(var line=new Pen(Palette.Mix(Ink,Sky,.22)))
                     g.DrawLine(line,22,76,Width/scale-22,76);
                 g.TranslateTransform(34,37);
-                GlassButton.Icon(g,4,Palette.Visible(Coral,Ink));
+                GlassButton.Logo(g,Palette.Visible(Coral,Ink));
                 g.ResetTransform();
                 if(liquid){
                     using(var edge=Round(1,1,Width-2,Height-2,Px(24)))Rim(g,edge,TintBounds,Math.Max(1,scale));
@@ -460,7 +475,10 @@ class Card : Form {
     }
     public GlassButton ActionButton(string text,int x,int y,int w,bool primary,int icon=-1) {
         var button=Add(new GlassButton{Text=text,Primary=primary,Symbol=icon},x,y,w,icon>=0?72:38);
-        if(icon==-2){button.AccessibleName=text;tips.SetToolTip(button,text);}
+        if(icon==-2 || icon>=0){
+            button.AccessibleName=text;tips.SetToolTip(button,text);
+            if(icon>=0)button.TextChanged+=(s,e)=>{button.AccessibleName=button.Text;tips.SetToolTip(button,button.Text);};
+        }
         return button;
     }
 }

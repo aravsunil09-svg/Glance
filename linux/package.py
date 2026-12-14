@@ -8,7 +8,7 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 OUT.mkdir(parents=True, exist_ok=True)
-VERSION = "1.1.0"
+VERSION = "1.2.0-beta.1"
 
 
 def read(name):
@@ -44,7 +44,7 @@ def member(name, data):
 
 
 control = f"""Package: glance-overlay
-Version: {VERSION}
+Version: {VERSION.replace('-beta.', '~beta')}
 Architecture: all
 Maintainer: Glance developers <glance@users.noreply.github.com>
 Section: utils
@@ -58,6 +58,7 @@ files = {
     "./usr/bin/glance": b'#!/bin/sh\nexec /usr/bin/python3 -E -s /usr/lib/glance-overlay/glance.py "$@"\n',
     "./usr/lib/glance-overlay/glance.py": read("glance.py"),
     "./usr/lib/glance-overlay/glance.svg": read("glance.svg"),
+    "./usr/lib/glance-overlay/icons.json": read("icons.json"),
     "./usr/lib/glance-overlay/themes.py": read("themes.py"),
     "./usr/lib/glance-overlay/core.py": read("core.py"),
     "./usr/share/applications/glance.desktop": read("glance.desktop"),
@@ -68,6 +69,6 @@ deb = b"!<arch>\n" + member("debian-binary", b"2.0\n")
 deb += member("control.tar.gz", archive({"./control": control.encode()}))
 deb += member("data.tar.gz", archive(files))
 (OUT / f"glance-overlay_{VERSION}_all.deb").write_bytes(deb)
-portable = {"glance/" + k: read(k) for k in ("glance.py", "core.py", "themes.py", "glance.svg", "test_core.py")}
+portable = {"glance/" + k: read(k) for k in ("glance.py", "core.py", "themes.py", "icons.json", "glance.svg", "test_core.py")}
 portable["glance/README.md"] = read("../README.md")
 (OUT / f"Glance-{VERSION}-linux.tar.gz").write_bytes(archive(portable))

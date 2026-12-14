@@ -48,6 +48,7 @@ class Tests {
         }
     }
     [STAThread] static void Main(string[] args){
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         if(args.Length>0){
             if(args[0]=="login"){
                 Console.Error.WriteLine("Logged in using ChatGPT");
@@ -215,6 +216,45 @@ class Tests {
             if(Directory.Exists(themeFolder))Directory.Delete(themeFolder);
             ThemeBook.Load();
         }
+        Directory.CreateDirectory(themeFolder);
+        string actionPath=Path.Combine(themeFolder,"actions.json");
+        try{
+            var old=Glance.LoadActions(true);
+            for(int i=0;i<4;i++)old[i]=new[]{old[i][0],old[i][1]};
+            old[1]=new[]{"Outline","Do not lose this"};
+            File.WriteAllText(actionPath,new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(old));
+            var migrated=Glance.LoadActions();
+            Check(migrated[1][1]==old[1][1] && migrated[1][2]=="Text","preserve existing custom actions");
+            ThemeBook.Current=Palette.Preset(4);
+            using(var app=new Glance(plan)){
+                app.EditActions(null,card=>{
+                    card.Opacity=0;card.TopMost=false;card.Location=new Point(-20000,-20000);
+                    card.Shown+=(s,e)=>{
+                        FindButton(card,"Debug").PerformClick();
+                        foreach(Control item in card.Controls)if(item is Panel){
+                            var field=(TextBox)item.Controls[0];
+                            field.Text=field.Multiline?"List the tasks.\r\nKeep dates.":"Tasks";
+                        }
+                        foreach(Control item in card.Controls){
+                            var button=item as GlassButton;
+                            if(button!=null && button.IconOnly)button.PerformClick();
+                        }
+                        FindButton(card,"Checklist").PerformClick();
+                        Check(((GlassButton)FindButton(card,"Tasks")).Symbol==6,"action icon preview");
+                        if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1"){
+                            using(var b=new Bitmap(card.Width,card.Height)){
+                                card.DrawToBitmap(b,card.ClientRectangle);
+                                b.Save("actions.png",System.Drawing.Imaging.ImageFormat.Png);
+                            }
+                        }
+                        FindButton(card,"Save actions").PerformClick();
+                    };
+                });
+                var saved=Glance.LoadActions();
+                Check(saved[3][0]=="Tasks" && saved[3][1].Contains("Keep dates.") && saved[3][2]=="Checklist" &&
+                      saved[1][1]==old[1][1],"custom action label, prompt and icon saved separately");
+            }
+        }finally{File.Delete(actionPath);Directory.Delete(themeFolder);}
         foreach(var monitor in new[]{new Rectangle(0,0,1366,728),new Rectangle(-1920,0,1920,1040),
                                     new Rectangle(0,0,3440,1400),new Rectangle(0,0,3840,2080)}){
             int scale=monitor.Width==3840?2:1;

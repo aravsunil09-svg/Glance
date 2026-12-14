@@ -152,10 +152,22 @@ else:
         self.assertTrue(body["stream"])
         self.assertEqual(body["messages"][1], {"role": "assistant", "content": "A"})
 
+    def test_legacy_actions(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "settings"):
+            old = [["Custom", "Keep this"]] * 4
+            (Path(d) / "actions.json").write_text(json.dumps(old))
+            self.assertEqual(core.actions()[0], ["Custom", "Keep this", "Sparkle"])
+            for icon in core.ICONS:
+                draft = core.actions()
+                draft[2][2] = icon
+                core.actions(draft)
+                self.assertEqual(core.actions()[2], ["Custom", "Keep this", icon])
+            self.assertEqual(len(core.ICONS), 12)
+
     def test_preferences(self):
         with tempfile.TemporaryDirectory() as d, patch.object(core, "CONFIG", Path(d) / "glance/settings"):
             draft = core.actions()
-            draft[0] = ["Outline", "Outline this"]
+            draft[0] = ["Outline", "Outline this", "Checklist"]
             core.actions(draft)
             self.assertEqual(core.actions()[0], draft[0])
             core.startup(True)

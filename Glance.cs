@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.1")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -131,7 +131,13 @@ class Glance : Form {
         if(!reset && File.Exists(ActionsPath)){
             try{
                 var items=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<string[][]>(File.ReadAllText(ActionsPath));
-                if(items!=null && items.Length==4 && Array.TrueForAll(items,x=>x!=null && x.Length==2 && !String.IsNullOrWhiteSpace(x[0]) && !String.IsNullOrWhiteSpace(x[1])))return items;
+                if(items!=null && items.Length==4 && Array.TrueForAll(items,x=>x!=null && (x.Length==2 || x.Length==3) && !String.IsNullOrWhiteSpace(x[0]) && !String.IsNullOrWhiteSpace(x[1]))){
+                    for(int i=0;i<4;i++){
+                        int icon=items[i].Length==3?ActionIcon.Index(items[i][2],i):i;
+                        items[i]=new[]{items[i][0],items[i][1],ActionIcon.All[icon].Name};
+                    }
+                    return items;
+                }
             }catch(Exception){}
         }
             string[] labels={"Explain","Read text","Translate","Debug"};
@@ -140,34 +146,62 @@ class Glance : Form {
                 "Translate the visible text into English, preserving the layout.",
                 "Explain the visible error and suggest a fix."};
         var result=new string[4][];
-        for(int i=0;i<4;i++)result[i]=new[]{labels[i],questions[i]};
+        for(int i=0;i<4;i++)result[i]=new[]{labels[i],questions[i],ActionIcon.All[i].Name};
         return result;
     }
-    void EditActions(Card owner){
+    internal void EditActions(Card owner,Action<Card> inspect=null){
         var draft=LoadActions();
-        using(var c=new Card("Quick actions",394)){
-            var name=c.Field(182,432,"Button label");
+        using(var c=new Card("Quick actions",568)){
+            var name=c.Field(205,432,"Button label");
             name.MaxLength=10;
-            var question=c.Field(253,432,"What should Glance ask?");
-            c.LabelAt("Button label",24,156);
-            var note=c.LabelAt("Prompt",24,226);
+            var question=c.Field(278,432,"What should Glance ask?");
+            question.Multiline=true;question.AcceptsReturn=true;question.WordWrap=true;
+            question.Parent.Height=c.Px(82);
+            question.SetBounds(c.Px(11),c.Px(8),c.Px(410),c.Px(66));
+            c.LabelAt("Button label",24,180);
+            var note=c.LabelAt("Prompt",24,252);
+            var chosen=c.LabelAt("",24,374);
             int current=0;
             var tabs=new GlassButton[4];
+            var icons=new GlassButton[ActionIcon.All.Length];
+            Action render=()=>{
+                for(int i=0;i<4;i++){
+                    tabs[i].Text=draft[i][0];
+                    tabs[i].Symbol=ActionIcon.Index(draft[i][2],i);
+                    tabs[i].AccessibleName="Action "+(i+1)+" "+draft[i][0];
+                    tabs[i].Primary=i==current;
+                    tabs[i].Invalidate();
+                }
+                chosen.Text="Icon    /    "+draft[current][2];
+                for(int i=0;i<icons.Length;i++){
+                    icons[i].Primary=i==tabs[current].Symbol;
+                    icons[i].Accent=current;
+                    icons[i].Invalidate();
+                }
+            };
             Action<int> show=i=>{
                 current=i;
                 name.Text=draft[i][0];question.Text=draft[i][1];
-                for(int j=0;j<4;j++){tabs[j].Primary=i==j;tabs[j].Invalidate();}
+                note.Text="Prompt";render();
             };
             for(int i=0;i<4;i++){
                 int index=i;
-                tabs[i]=c.ActionButton("Slot "+(i+1),24+i*110,96,102,false);
+                tabs[i]=c.ActionButton("",24+i*110,92,102,false,i);
+                tabs[i].Accent=i;
                 tabs[i].Click+=(s,e)=>show(index);
             }
-            name.TextChanged+=(s,e)=>draft[current][0]=name.Text.Trim();
+            for(int i=0;i<icons.Length;i++){
+                int index=i;
+                var button=c.ActionButton(ActionIcon.All[i].Name,24+i%6*74,400+i/6*51,62,false,i);
+                button.Height=c.Px(43);button.IconOnly=true;
+                button.Click+=(s,e)=>{draft[current][2]=ActionIcon.All[index].Name;render();};
+                icons[i]=button;
+            }
+            name.TextChanged+=(s,e)=>{draft[current][0]=name.Text.Trim();render();};
             question.TextChanged+=(s,e)=>draft[current][1]=question.Text.Trim();
             show(0);
-            c.ActionButton("Reset all",24,331,130,false).Click+=(s,e)=>{draft=LoadActions(true);show(0);};
-            c.ActionButton("Save actions",290,331,166,true).Click+=(s,e)=>{
+            c.ActionButton("Reset all",24,508,130,false).Click+=(s,e)=>{draft=LoadActions(true);show(0);};
+            c.ActionButton("Save actions",290,508,166,true).Click+=(s,e)=>{
                 for(int i=0;i<4;i++)if(draft[i][0]=="" || draft[i][1]==""){show(i);note.Text="Fill in both fields.";return;}
                 try{
                     Directory.CreateDirectory(Path.GetDirectoryName(ActionsPath));
@@ -175,6 +209,7 @@ class Glance : Form {
                     c.Close();
                 }catch{note.Text="Could not save actions.";}
             };
+            if(inspect!=null)inspect(c);
             c.ShowDialog(owner);
         }
     }
@@ -384,10 +419,14 @@ class Glance : Form {
             };
             for(int i=0;i<4;i++){
                 int index=i;
-                shortcuts[i]=c.ActionButton(actions[i][0],24+110*i,292,102,false,i);
+                shortcuts[i]=c.ActionButton(actions[i][0],24+110*i,292,102,false,ActionIcon.Index(actions[i][2],i));
+                shortcuts[i].Accent=i;
                 shortcuts[i].Click+=(s,e)=>submit(actions[index][1],actions[index][0]);
             }
-            settings.Click+=(s,e)=>{EditConnection();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++)shortcuts[i].Text=actions[i][0];};
+            settings.Click+=(s,e)=>{EditConnection();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++){
+                    shortcuts[i].Text=actions[i][0];
+                    shortcuts[i].Symbol=ActionIcon.Index(actions[i][2],i);shortcuts[i].Invalidate();
+                }};
             retake.Click+=(s,e)=>{c.DialogResult=DialogResult.Retry;};
             copy.Click+=(s,e)=>{try{Clipboard.SetText(last);copy.Text="Copied";}catch{copy.Text="Retry";}};
             c.FormClosing+=(s,e)=>cancel.Cancel();

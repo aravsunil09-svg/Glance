@@ -8,6 +8,7 @@ import shutil
 import threading
 import uuid
 
+import cairo
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -86,6 +87,25 @@ def button(box, text, callback, primary=False):
         widget.get_style_context().add_class("primary")
     widget.connect("clicked", lambda *_: callback())
     return widget
+
+
+def action_image(name, color):
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 26, 26)
+    cr = cairo.Context(surface)
+    cr.translate(13, 13)
+    cr.set_source_rgb(*themes.rgb(color))
+    cr.set_line_width(1.8)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    for path in core.ICONS[name]:
+        if len(path) == 3:
+            cr.arc(*path, 0, 6.28318530718)
+        else:
+            cr.move_to(*path[:2])
+            for index in range(2, len(path), 2):
+                cr.line_to(*path[index:index+2])
+        cr.stroke()
+    return Gtk.Image.new_from_surface(surface)
 
 
 def resize(image, max_width, max_height):
@@ -314,30 +334,98 @@ class Glance:
             dialog.destroy()
             self.apply_theme(self.themes["Slots"][self.themes["Active"]])
 
-    def edit_actions(self):
+    def edit_actions(self, inspect=None):
         dialog = Gtk.Dialog(title="Quick actions", transient_for=self.window, modal=True)
         dialog.get_style_context().add_class("glass")
         box = dialog.get_content_area()
         box.set_margin_start(18)
         box.set_margin_end(18)
-        box.set_spacing(10)
+        box.set_margin_bottom(14)
+        box.set_spacing(8)
         label(box, "Quick actions", True)
-        note = label(box, "Button label and prompt")
-        entries = []
-        for name, text in core.actions():
-            line = add(box, row())
-            title = add(line, Gtk.Entry(max_length=10, width_chars=10, text=name))
-            question = add(line, Gtk.Entry(width_chars=36, text=text), True)
-            entries.append((title, question))
+        draft = core.actions()
+        current = 0
+        tabs = add(box, row())
+        tabs.set_homogeneous(True)
+        label(box, "Button label")
+        name = add(box, Gtk.Entry(max_length=10))
+        note = label(box, "Prompt")
+        scroll = add(box, Gtk.ScrolledWindow())
+        scroll.set_size_request(420, 80)
+        field = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=6, left_margin=8)
+        scroll.add(field)
+        prompt = field.get_buffer()
+        chosen = label(box, "Icon")
+        grid = add(box, Gtk.Grid(column_spacing=6, row_spacing=6, column_homogeneous=True))
+        colors = self.theme["Colors"]
+        buttons = []
+        icons = {}
+
+        def paint(widget, icon, slot, selected):
+            style = widget.get_style_context()
+            if selected:
+                style.add_class("primary")
+            else:
+                style.remove_class("primary")
+            color = themes.text_on(colors[2]) if selected else themes.visible(colors[slot+2], colors[1])
+            widget.set_image(action_image(icon, color))
+            widget.set_always_show_image(True)
+
+        def render():
+            for i, (title, _, icon) in enumerate(draft):
+                buttons[i].set_label(title or "…")
+                paint(buttons[i], icon, i, i == current)
+            chosen.set_text("Icon    /    " + draft[current][2])
+            for icon, widget in icons.items():
+                paint(widget, icon, current, icon == draft[current][2])
+
+        def show(index):
+            nonlocal current
+            current = index
+            name.set_text(draft[index][0])
+            prompt.set_text(draft[index][1])
+            note.set_text("Prompt")
+            render()
+
+        def choose(icon):
+            draft[current][2] = icon
+            render()
+
+        def change_name(*_):
+            draft[current][0] = name.get_text().strip()
+            buttons[current].set_label(draft[current][0] or "…")
+
+        def change_prompt(*_):
+            draft[current][1] = prompt.get_text(*prompt.get_bounds(), True).strip()
+
+        for i in range(4):
+            tab = button(tabs, "", lambda index=i: show(index))
+            tab.set_image_position(Gtk.PositionType.TOP)
+            buttons.append(tab)
+        for i, icon in enumerate(core.ICONS):
+            item = Gtk.Button()
+            item.set_tooltip_text(icon)
+            item.get_accessible().set_name(icon)
+            item.connect("clicked", lambda _, value=icon: choose(value))
+            grid.attach(item, i % 6, i // 6, 1, 1)
+            icons[icon] = item
+
+        name.connect("changed", change_name)
+        prompt.connect("changed", change_prompt)
+        show(0)
 
         def reset():
-            for (title, question), (name, text) in zip(entries, core.PROMPTS.items()):
-                title.set_text(name)
-                question.set_text(text)
+            draft[:] = core.default_actions()
+            show(0)
 
         def save():
+            for i, (title, text, _) in enumerate(draft):
+                if not title or not text:
+                    show(i)
+                    note.set_text("Fill in both fields.")
+                    return
             try:
-                core.actions([[a.get_text().strip(), b.get_text().strip()] for a, b in entries])
+                core.actions(draft)
                 dialog.response(Gtk.ResponseType.OK)
             except (ValueError, OSError) as exc:
                 note.set_text(str(exc))
@@ -347,6 +435,8 @@ class Glance:
         button(footer, "Cancel", lambda: dialog.response(Gtk.ResponseType.CANCEL))
         button(footer, "Save actions", save, True)
         dialog.show_all()
+        if inspect:
+            GLib.idle_add(inspect, dialog, buttons, name, prompt, icons)
         dialog.run()
         dialog.destroy()
 
@@ -638,12 +728,10 @@ class Glance:
 
         compose = add(box, row())
         prompt = add(compose, Gtk.Entry(placeholder_text="Ask a custom question"), True)
-        icons = ["starred-symbolic", "edit-select-all-symbolic", "preferences-desktop-locale-symbolic",
-                 "applications-engineering-symbolic"]
-        for (name, text), icon in zip(core.actions(), icons):
+        for index, (name, text, icon) in enumerate(core.actions()):
             quick = button(choices, name, lambda value=text: send(value))
             quick.get_style_context().add_class("quick")
-            quick.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR))
+            quick.set_image(action_image(icon, themes.visible(self.theme["Colors"][index+2], self.theme["Colors"][1])))
             quick.set_always_show_image(True)
             quick.set_image_position(Gtk.PositionType.TOP)
         status = label(box, "Esc to dismiss")

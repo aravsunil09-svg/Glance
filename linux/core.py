@@ -86,27 +86,38 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
+ICONS = {icon["Name"]: icon["Paths"] for icon in
+         json.loads(Path(__file__).with_name("icons.json").read_text(encoding="utf8"))}
+
+
+def default_actions():
+    return [[name, prompt, icon] for (name, prompt), icon in zip(PROMPTS.items(), ICONS)]
+
+
 def actions(values=None):
     path = CONFIG.with_name("actions.json")
     if values is None:
         try:
-            values = json.loads(path.read_text())
-            validate_actions(values)
-            return values
+            return normalize_actions(json.loads(path.read_text()))
         except (ValueError, OSError, TypeError):
-            return list(PROMPTS.items())
-    validate_actions(values)
+            return default_actions()
+    values = normalize_actions(values)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
         json.dump(values, f)
     os.replace(f.name, path)
 
 
-def validate_actions(values):
+def normalize_actions(values):
     if not isinstance(values, list) or len(values) != 4 or any(
-            not isinstance(pair, (list, tuple)) or len(pair) != 2 or
-            not all(isinstance(v, str) and v.strip() for v in pair) for pair in values):
+            not isinstance(pair, (list, tuple)) or len(pair) not in (2, 3) or
+            not all(isinstance(v, str) and v.strip() for v in pair[:2]) for pair in values):
         raise ValueError("Fill in all four labels and prompts.")
+    result = []
+    for pair, fallback in zip(values, ICONS):
+        icon = pair[2] if len(pair) == 3 and isinstance(pair[2], str) and pair[2] in ICONS else fallback
+        result.append([pair[0], pair[1], icon])
+    return result
 
 
 def startup(enabled=None):
@@ -250,7 +261,7 @@ def stream_plan(process, prompt, png, update):
         process.stdin.flush()
 
     send(id=1, method="initialize", params={"clientInfo": {
-        "name": "glance", "title": "Glance", "version": "1.1.0"}})
+        "name": "glance", "title": "Glance", "version": "1.2.0-beta.1"}})
     chunks = []
     for line in process.stdout:
         event = json.loads(line)
