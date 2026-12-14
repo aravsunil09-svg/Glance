@@ -173,6 +173,18 @@ sealed class OpaquePreview : Form {
     }
 }
 
+// Buffer the native child windows together when the reply and footer move.
+sealed class ReviewCard : Card {
+    public ReviewCard():base("Glance",502){}
+    protected override CreateParams CreateParams{
+        get{
+            var cp=base.CreateParams;
+            cp.ExStyle|=0x02000000; // WS_EX_COMPOSITED
+            return cp;
+        }
+    }
+}
+
 class Card : Form {
     public static Color Ink {get{return ThemeBook.Current[0];}}
     public static Color Surface {get{return ThemeBook.Current[1];}}
@@ -187,12 +199,17 @@ class Card : Form {
     internal bool Sidebar;
     internal void ResizePanel(Rectangle bounds,bool sidebar){
         if(Bounds==bounds && Sidebar==sidebar)return;
+        bool growing=Sidebar && sidebar && bounds.Width==Width && bounds.Height>Height;
+        int oldHeight=Height;
         Sidebar=sidebar;
         if(backdrop!=null){backdrop.Dispose();backdrop=null;}
         Bounds=bounds;
         ShapeWindow();
         CloseButton.Left=Width-Px(61);
-        Invalidate(true);
+        if(growing){
+            int top=Math.Max(0,oldHeight-Px(137));
+            Invalidate(new Rectangle(0,top,Width,Height-top));
+        }else Invalidate(true);
     }
     readonly Font glassTitle,regularTitle;
     void ShapeWindow(){
@@ -323,10 +340,17 @@ class Card : Form {
             }
         }
     }
+    Rectangle TintBounds {
+        get{return Sidebar?new Rectangle(0,0,Width,Math.Max(Px(800),Width)):ClientRectangle;}
+    }
     void GlassBackground(Graphics g){
-        int w=Width,h=Height;
-        using(var baseTint=new LinearGradientBrush(ClientRectangle,Palette.Mix(Ink,Sky,.09),Ink,60f))
+        // Keep the highlights anchored while the lower edge extends.
+        int w=Width,h=TintBounds.Height;
+        using(var baseTint=new LinearGradientBrush(TintBounds,Palette.Mix(Ink,Sky,.09),Ink,60f))
+        {
+            baseTint.WrapMode=WrapMode.TileFlipXY;
             g.FillRectangle(baseTint,ClientRectangle);
+        }
         Wash(g,new RectangleF(-w*.55f,-h*.47f,w*1.37f,h*.99f),Color.FromArgb(64,Coral));
         Wash(g,new RectangleF(w*.40f,h*.28f,w*1.28f,h*1.3f),Color.FromArgb(55,ThemeBook.Current[4]));
         Wash(g,new RectangleF(-w*.4f,h*.58f,w*.93f,h*.8f),Color.FromArgb(27,ThemeBook.Current[5]));
@@ -404,7 +428,7 @@ class Card : Form {
                 GlassButton.Icon(g,4,Palette.Visible(Coral,Ink));
                 g.ResetTransform();
                 if(liquid){
-                    using(var edge=Round(1,1,Width-2,Height-2,Px(24)))Rim(g,edge,ClientRectangle,Math.Max(1,scale));
+                    using(var edge=Round(1,1,Width-2,Height-2,Px(24)))Rim(g,edge,TintBounds,Math.Max(1,scale));
                 }
                 else using(var border=Round(.5f,.5f,Width-1.5f,Height-1.5f,Px(11)))
                 using(var pen=new Pen(Palette.Mix(Ink,Sky,.35)))g.DrawPath(pen,border);
@@ -448,7 +472,10 @@ sealed class ReplyPanel : IDisposable {
     readonly RichTextBox text;
     readonly Control prompt,send,copy,retake,target;
     readonly Label state;
-    readonly Timer timer=new Timer{Interval=25};
+    readonly Timer timer=new Timer{Interval=45};
+    readonly System.Text.StringBuilder queued=new System.Text.StringBuilder();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
+    const int WM_SETREDRAW=0x000B;
     readonly Rectangle[] initial;
     readonly Control[] controls;
     Rectangle home,area;
@@ -471,11 +498,40 @@ sealed class ReplyPanel : IDisposable {
             int next=Math.Min(area.Height,Math.Max(card.Px(266)+content,openingHeight+content/3));
             if(next>goal){goal=next;timer.Start();}
         };
-        timer.Tick+=(s,e)=>{
-            int height=Math.Min(goal,card.Height+Math.Max(card.Px(6),(goal-card.Height)/3));
-            if(height>card.Height)Layout(height);
-            if(height>=goal)timer.Stop();
-        };
+        timer.Tick+=(s,e)=>Flush();
+    }
+    public void QueueText(string chunk){
+        if(String.IsNullOrEmpty(chunk))return;
+        queued.Append(chunk);
+        timer.Start();
+    }
+    public void Discard(){
+        timer.Stop();
+        queued.Clear();
+        goal=card.Height;
+    }
+    public void Flush(){
+        timer.Stop();
+        if(!card.Sidebar || card.IsDisposed || !text.Visible)return;
+        bool append=queued.Length!=0;
+        if(!append && goal<=card.Height)return;
+        // A native RichEdit can paint intermediate caret/scroll positions
+        // even when the containing WinForms form is double buffered.
+        var handle=text.Handle;
+        SendMessage(handle,WM_SETREDRAW,IntPtr.Zero,IntPtr.Zero);
+        try{
+            if(append){
+                string batch=queued.ToString();
+                queued.Clear();
+                text.AppendText(batch);
+            }
+            if(goal>card.Height)Layout(goal);
+            if(card.Height>=area.Height)text.ScrollToCaret();
+        }finally{
+            SendMessage(handle,WM_SETREDRAW,(IntPtr)1,IntPtr.Zero);
+            text.Invalidate();
+        }
+        if(goal<=card.Height)timer.Stop();
     }
     public static Rectangle Dock(Rectangle screen,int inset,int preferredWidth){
         // Size the column by reading width and available height, never by monitor width alone.
@@ -523,7 +579,7 @@ sealed class ReplyPanel : IDisposable {
         card.ResumeLayout();
     }
     public void Restore(){
-        timer.Stop();
+        Discard();
         state.Visible=text.Visible=false;
         card.ResizePanel(home,false);
         card.Heading.Width=card.Px(222);

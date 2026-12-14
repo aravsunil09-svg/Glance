@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.5.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -294,7 +294,7 @@ class Glance : Form {
         finally {busy=false;active=null;}
     }
     internal bool Review(Bitmap image,Action<Card> inspect=null) {
-        using(var c=new Card("Glance",502))
+        using(var c=new ReviewCard())
         using(var cancel=new CancellationTokenSource()) {
             active=c;
             var settings=c.ActionButton("Settings",372,18,38,false,-2);
@@ -351,20 +351,21 @@ class Glance : Form {
                     var text=await provider.Ask(question,bytes,cancel.Token,history,chunk=>{
                         if(c.IsDisposed || cancel.IsCancellationRequested)return;
                         if(!started){panel.Status("Writing…");started=true;}
-                        answer.AppendText(chunk);answer.ScrollToCaret();
+                        panel.QueueText(chunk);
                     });
                     if(cancel.IsCancellationRequested)return;
                     last=text;
                     history.Add(new[]{question,text});
                     if(history.Count>6)history.RemoveAt(0);
                     panel.Status("Complete");
-                    if(!started)answer.AppendText(text);
-                    answer.SelectionStart=answer.TextLength;answer.ScrollToCaret();
+                    if(!started)panel.QueueText(text);
+                    panel.Flush();
                     ((QuestionField)prompt).Hint="Ask a follow-up";
                     prompt.Clear();copy.Text="Copy answer";copy.Visible=true;
                 } catch(Exception ex){
                     if(!c.IsDisposed && !cancel.IsCancellationRequested){
                         string error=ex is OperationCanceledException?"Request timed out.":ex is InvalidOperationException?ex.Message:"Request failed. Check your connection.";
+                        panel.Discard();
                         if(history.Count==0){
                             answer.Clear();panel.Restore();settings.Visible=true;
                             foreach(var shortcut in shortcuts)shortcut.Visible=true;

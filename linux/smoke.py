@@ -112,11 +112,18 @@ with tempfile.TemporaryDirectory() as directory:
             assert "Done" in [b.get_label() for b in buttons(app.window)]
     app.review(image)
     ready = threading.Event()
+    changes = []
+    view = next(w.get_child() for w in app.window.get_child().get_children()
+                if isinstance(w, Gtk.ScrolledWindow))
+    buf = view.get_buffer()
+    buf.connect("changed", lambda current: changes.append(current.get_char_count()))
     def stream(connection, key, question, png, history, update):
         assert ready.wait(6)
-        for _ in range(12):
-            update("A long reply that should expand the panel.\n" * 8)
-        return "Finished"
+        for i in range(600):
+            update("stream ")
+            if i % 30 == 0:
+                time.sleep(.018)
+        return "stream " * 600
 
     with patch("core.ask", side_effect=stream):
         click("Explain")
@@ -134,5 +141,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert height == area.height-32, (width, height, area.height)
         assert 374 <= width <= 384 and height > width, (width, height)
         assert app.window.get_position()[0] == area.x + area.width-width-16
-        print("GTK streaming sidebar placement and growth passed")
+        assert buf.get_text(*buf.get_bounds(), True).endswith("stream " * 600)
+        assert 1 < len(changes) < 100, changes
+        print("GTK streaming sidebar placement and growth passed,", len(changes), "buffer changes")
     print("GTK one-click requests, duplicate protection and responses passed")

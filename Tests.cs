@@ -41,6 +41,12 @@ class Tests {
         }
         Check(true,card.Text+" button corners match backdrop and close icon is centered");
     }
+    static Color HeaderSample(Card card){
+        using(var b=new Bitmap(card.Width,card.Px(76))){
+            using(var g=Graphics.FromImage(b))card.PaintBackdrop(g,0,0);
+            return b.GetPixel(card.Px(160),card.Px(45));
+        }
+    }
     [STAThread] static void Main(string[] args){
         if(args.Length>0){
             if(args[0]=="login"){
@@ -60,6 +66,12 @@ class Tests {
             if(turn.Contains("Question: More") || (turn.Contains("Current question: More") && !turn.Contains("mock plan reply")))return;
             string tally=Environment.GetEnvironmentVariable("GLANCE_TEST_COUNT");
             if(!String.IsNullOrEmpty(tally))File.AppendAllText(tally,"x");
+            if(turn.Contains("Explain the visible error")){
+                for(int i=0;i<600;i++){
+                    Console.WriteLine("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"stream \"}}");
+                    if(i%30==0)Thread.Sleep(18);
+                }
+            }
             foreach(string chunk in new[]{"mock ","plan reply"})
                 Console.WriteLine("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\""+chunk+"\"}}");
             Console.WriteLine("{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"completed\"}}}");
@@ -258,7 +270,8 @@ class Tests {
                         card.TopMost=false;
                         card.Location=new Point(-20000,-20000);
                         bool followed=false;
-                        int initialHeight=0;
+                        int initialHeight=0,updates=0,resizes=0;
+                        Color header=Color.Empty;
                         var start=DateTime.UtcNow;
                         card.Shown+=(s,e)=>{
                             var preview=(OpaquePreview)Array.Find(card.OwnedForms,f=>f is OpaquePreview);
@@ -283,6 +296,12 @@ class Tests {
                             Check(card.Sidebar && card.Right==area.Right-card.Px(16) && card.Top==area.Top+card.Px(16),"sidebar anchored right");
                             Check(card.Height==card.Width && card.Width<=card.Px(384),"square before first token");
                             initialHeight=card.Height;
+                            if(name=="Debug"){
+                                header=HeaderSample(card);
+                                card.Resize+=(sender,args2)=>resizes++;
+                                foreach(Control child in card.Controls)if(child is RichTextBox)
+                                    child.TextChanged+=(sender,args2)=>updates++;
+                            }
                             timer.Start();
                         };
                         timer.Tick+=(s,e)=>{
@@ -290,10 +309,11 @@ class Tests {
                             if(done && name=="Debug"){
                                 RichTextBox view=null;
                                 foreach(Control child in card.Controls)if(child is RichTextBox)view=(RichTextBox)child;
-                                if(view.TextLength<500){
-                                    for(int i=0;i<90;i++)view.AppendText("\nThis is a longer streamed response.");
-                                    return;
-                                }
+                                Check(view.Visible && view.Text.EndsWith("mock plan reply") &&
+                                      view.Text.Split(new[]{"stream "},StringSplitOptions.None).Length==601,
+                                      "batched stream preserves every fragment");
+                                Check(updates>0 && updates<100 && resizes<=updates+1,"602 chunks batched into "+updates+" updates and "+resizes+" resizes");
+                                Check(header==HeaderSample(card),"stable glass header during growth");
                                 int limit=Screen.FromControl(card).WorkingArea.Height-2*card.Px(16);
                                 if(card.Height<limit && (DateTime.UtcNow-start).TotalSeconds<5)return;
                                 Check(card.Width<=card.Px(384) && card.Height>initialHeight && card.Height==limit,"reply grows to work area and stops");

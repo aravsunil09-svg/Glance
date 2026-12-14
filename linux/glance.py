@@ -612,9 +612,10 @@ class Glance:
             content = rect.y + rect.height
             desired = min(limit, max(chrome + content + 32, opening + content // 3))
             if desired > height:
-                dock[1] = min(desired, height + max(6, (desired-height)//3))
+                dock[1] = desired
                 self.window.resize(width, dock[1])
-            view.scroll_to_iter(end, 0, False, 0, 0)
+            if dock[1] >= limit:
+                view.scroll_to_iter(end, 0, False, 0, 0)
             growing = dock[1] < desired
             return growing
 
@@ -627,7 +628,7 @@ class Glance:
                 view.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
                 return
             else:
-                if self.pending:
+                if self.pending and status.get_text() != "Writing…":
                     status.set_text("Writing…")
                 buf.insert(buf.get_end_iter(), chunk)
             if not growing:
@@ -682,16 +683,36 @@ class Glance:
             open_panel()
             before = buf.get_char_count()
             append(("\n\n" if history else "") + question + "\n\n", True)
-            streamed = []
+            batches = []
+            lock = threading.Lock()
+            streamed = False
 
             def delta(chunk):
-                streamed.append(chunk)
-                GLib.idle_add(append, chunk)
+                with lock:
+                    batches.append(chunk)
+
+            def flush():
+                nonlocal streamed
+                if core.closing.is_set():
+                    return False
+                with lock:
+                    batch = "".join(batches)
+                    batches.clear()
+                if batch:
+                    streamed = True
+                    append(batch)
+                return True
+
+            # Drain on the GTK thread, independent of provider chunk frequency.
+            ticker = GLib.timeout_add(45, flush)
 
             def finish(answer, failure):
                 nonlocal dock
                 if core.closing.is_set():
                     return
+                GLib.source_remove(ticker)
+                if not failure:
+                    flush()
                 self.pending = False
                 for widget in (actions, choices, compose):
                     widget.set_sensitive(True)
