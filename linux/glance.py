@@ -571,8 +571,9 @@ class Glance:
         choices = add(box, row())
         choices.set_homogeneous(True)
         scroll = add(box, Gtk.ScrolledWindow(), True)
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_size_request(320, 76)
+        # Don't let the text view's changing preferred width resize the window.
+        scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_size_request(300, 76)
         view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                             left_margin=8, right_margin=8, top_margin=8, bottom_margin=8, pixels_below_lines=3)
         scroll.add(view)
@@ -608,7 +609,7 @@ class Glance:
             width, height, limit, opening = dock
             end = buf.get_end_iter()
             rect = view.get_iter_location(end)
-            chrome = self.window.get_size()[1] - scroll.get_allocated_height()
+            chrome = self.window.get_allocated_height() - scroll.get_allocated_height()
             content = rect.y + rect.height
             desired = min(limit, max(chrome + content + 32, opening + content // 3))
             if desired > height:

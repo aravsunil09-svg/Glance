@@ -90,14 +90,21 @@ with tempfile.TemporaryDirectory() as directory:
             while app.pending and time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
             assert not app.pending
-            def expanded():
-                width, height = app.window.get_size()
-                return width == 384 and height > width
-            while not expanded() and time.monotonic() < deadline:
+            # Wait for actual allocations, not pending X11 configure requests.
+            stable_since = None
+            while time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
+                width = app.window.get_allocated_width()
+                height = app.window.get_allocated_height()
+                if width == 384 and height > width:
+                    stable_since = stable_since or time.monotonic()
+                    if time.monotonic() - stable_since >= .08:
+                        break
+                else:
+                    stable_since = None
                 time.sleep(.002)
-            width, height = app.window.get_size()
-            assert height > width and width <= 384, (width, height)
+            else:
+                raise AssertionError((width, height))
             ask.assert_called_once()
             assert ask.call_args.args[2] == question
             assert ask.call_args.args[3].startswith(b"\x89PNG")
