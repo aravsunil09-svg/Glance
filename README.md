@@ -9,7 +9,7 @@ The default Twilight overlay is slightly translucent on Windows and on Linux wit
 [Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/latest). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, shortcuts and themes carry over.
 
 - **Customize the four buttons.** Open Settings → Quick actions, select a slot on Windows, enter a short label and prompt, and save the actions. For example, try “Checklist” with “Turn the visible instructions into a checklist.” Reset all restores the defaults when saved. Labels and prompts live in actions.json alongside your settings in plain text. Keep secrets out of prompts.
-- **Read replies as they arrive.** After you send, the reply panel opens as a tall, narrow column along the right edge of the current display. It grows downward with the text and scrolls when it reaches the work area. Some Wayland compositors choose the initial position themselves. Codex and streaming chat-completions endpoints display incremental text. Providers that respond with ordinary JSON display the full answer at once.
+- **Read replies as they arrive.** After you send, the reply panel opens as a small square along the right edge of the current display. It holds that size while waiting for the first answer, then grows downward with the text and scrolls when it reaches the work area. Some Wayland compositors choose the initial position themselves. Codex and streaming chat-completions endpoints display incremental text. Providers that respond with ordinary JSON display the full answer at once.
 - **Ask a follow-up.** Type below the reply and press Enter. Each turn resends the selected crop and up to six previous question/answer pairs to the same connection. Copy takes the latest answer. Retake or close to clear the conversation.
 - **Launch at sign-in.** Turn this on in Settings and save. The default is off. Windows registers the current executable for your user. Linux creates an XDG autostart entry for the tray icon, which needs a desktop with legacy tray support. The desktop shortcut works independently. Neither platform captures at sign-in. Disable the option before moving or removing the app.
 
@@ -59,7 +59,7 @@ Glance uses GTK 3 and Python 3.9+. The capture window runs on demand and exits w
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_1.0.3_all.deb
+    sudo apt install ./glance-overlay_1.0.4_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 

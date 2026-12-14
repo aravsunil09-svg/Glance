@@ -206,10 +206,10 @@ class Tests {
         foreach(var monitor in new[]{new Rectangle(0,0,1366,728),new Rectangle(-1920,0,1920,1040),
                                     new Rectangle(0,0,3440,1400),new Rectangle(0,0,3840,2080)}){
             int scale=monitor.Width==3840?2:1;
-            var dock=ReplyPanel.Dock(monitor,16*scale,416*scale);
+            var dock=ReplyPanel.Dock(monitor,16*scale,384*scale);
             int opening=ReplyPanel.InitialHeight(dock);
-            Check(dock.Width<=416*scale && opening>=dock.Width*3/2 && opening<dock.Height &&
-                  dock.Right==monitor.Right-16*scale && monitor.Contains(dock),"vertical sidebar "+monitor.Width);
+            Check(dock.Width<=384*scale && opening==dock.Width && opening<dock.Height &&
+                  dock.Right==monitor.Right-16*scale && monitor.Contains(dock),"square sidebar "+monitor.Width);
         }
         ThemeBook.Current=Palette.Preset(4);
         using(var source=new Bitmap(32,32))
@@ -281,7 +281,7 @@ class Tests {
                             Check(!preview.Visible,"preview hides when sending");
                             var area=Screen.FromControl(card).WorkingArea;
                             Check(card.Sidebar && card.Right==area.Right-card.Px(16) && card.Top==area.Top+card.Px(16),"sidebar anchored right");
-                            Check(card.Height>card.Width && card.Width<=card.Px(416),"vertical before first token");
+                            Check(card.Height==card.Width && card.Width<=card.Px(384),"square before first token");
                             initialHeight=card.Height;
                             timer.Start();
                         };
@@ -296,7 +296,7 @@ class Tests {
                                 }
                                 int limit=Screen.FromControl(card).WorkingArea.Height-2*card.Px(16);
                                 if(card.Height<limit && (DateTime.UtcNow-start).TotalSeconds<5)return;
-                                Check(card.Width<=card.Px(416) && card.Height>initialHeight && card.Height==limit,"reply grows to work area and stops");
+                                Check(card.Width<=card.Px(384) && card.Height>initialHeight && card.Height==limit,"reply grows to work area and stops");
                                 Check(FindButton(card,"Send").Bottom<card.Height,"follow-up stays visible");
                             }
                             if(done && !followed && name=="Explain"){
@@ -337,6 +337,20 @@ class Tests {
                             throw new Exception("Unexpected accent stripe");
                     }
                 }
+                test.ResizePanel(new Rectangle(test.Location,new Size(test.Px(384),test.Px(384))),true);
+                test.Heading.Text="Glance";
+                var label=test.LabelAt("",0,21,false,110,34);
+                label.TextAlign=ContentAlignment.MiddleRight;
+                ReplyPanel.LayoutHeader(test,label);
+                foreach(string value in new[]{"Thinking…","Writing…","Complete"}){
+                    label.Text=value;
+                    var size=TextRenderer.MeasureText(value,label.Font);
+                    if(size.Width>label.Width || size.Height>label.Height ||
+                       test.Heading.Right>=label.Left || label.Right>=test.CloseButton.Left ||
+                       TextRenderer.MeasureText("Glance",test.Heading.Font).Width>test.Heading.Width)
+                        throw new Exception("Clipped reply header at scale "+scale);
+                }
+                Check(true,"status labels clear the title and close button at "+scale);
                 test.Close();
             }
         }

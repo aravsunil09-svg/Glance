@@ -183,6 +183,7 @@ class Card : Form {
     public static Color[] Accents {get{return new[]{Coral,Sky,ThemeBook.Current[4],ThemeBook.Current[5]};}}
     bool liquid;
     internal readonly GlassButton CloseButton;
+    internal readonly Label Heading;
     internal bool Sidebar;
     internal void ResizePanel(Rectangle bounds,bool sidebar){
         if(Bounds==bounds && Sidebar==sidebar)return;
@@ -246,7 +247,7 @@ class Card : Form {
         glassTitle=new Font("Segoe UI Semibold",Px(22),GraphicsUnit.Pixel);
         ShapeWindow();
         Opacity=ThemeBook.Current.Opacity/100.0;
-        var heading=LabelAt(title,54,20,true);heading.MouseDown+=DragHeader;
+        Heading=LabelAt(title,54,20,true);Heading.MouseDown+=DragHeader;
         MouseDown+=DragHeader;
         var close=CloseButton=ActionButton("Close",419,18,38,false,-4);
         close.AccessibleName="Close";tips.SetToolTip(close,"Close (Esc)");
@@ -452,17 +453,20 @@ sealed class ReplyPanel : IDisposable {
     readonly Control[] controls;
     Rectangle home,area;
     int goal,openingHeight;
+    bool waiting;
     public ReplyPanel(Card card,RichTextBox text,TextBox input,Control send,Control copy,Control retake,Control target){
         this.card=card;this.text=text;this.prompt=input.Parent;
         this.send=send;this.copy=copy;this.retake=retake;this.target=target;
         controls=new[]{prompt,input,send,copy,retake,target};
         initial=Array.ConvertAll(controls,v=>v.Bounds);
-        state=card.LabelAt("",0,25,false,138,25);
+        state=card.LabelAt("",0,21,false,110,34);
+        state.AutoEllipsis=false;
+        state.AccessibleName="Reply status";
         state.TextAlign=ContentAlignment.MiddleRight;
         state.ForeColor=Palette.Visible(Card.Sky,Card.Ink);
         state.Visible=false;
         text.ContentsResized+=(s,e)=>{
-            if(!card.Sidebar)return;
+            if(!card.Sidebar || waiting)return;
             int content=e.NewRectangle.Height;
             int next=Math.Min(area.Height,Math.Max(card.Px(266)+content,openingHeight+content/3));
             if(next>goal){goal=next;timer.Start();}
@@ -480,26 +484,35 @@ sealed class ReplyPanel : IDisposable {
         return new Rectangle(screen.Right-inset-width,screen.Top+inset,width,screen.Height-2*inset);
     }
     public static int InitialHeight(Rectangle bounds){
-        return Math.Min(bounds.Height,Math.Max(bounds.Width*3/2,bounds.Height*2/3));
+        return Math.Min(bounds.Height,bounds.Width);
     }
     public void Open(){
+        waiting=true;
         state.Text="Thinking…";
         if(card.Sidebar)return;
         home=card.Bounds;
-        area=Dock(Screen.FromControl(card).WorkingArea,card.Px(16),card.Px(416));
+        area=Dock(Screen.FromControl(card).WorkingArea,card.Px(16),card.Px(384));
         goal=openingHeight=InitialHeight(area);
         text.BackColor=Card.Surface;text.ForeColor=Palette.TextOn(Card.Surface);
         Layout(goal);
-        state.Visible=true;
+        state.Visible=true;state.BringToFront();
         text.Visible=true;text.BringToFront();
     }
-    public void Status(string value){state.Text=value;}
+    public void Status(string value){waiting=false;state.Text=value;}
+    internal static void LayoutHeader(Card card,Label status){
+        // Transparent WinForms labels still cover sibling controls in their bounds.
+        int right=card.CloseButton.Left-card.Px(14);
+        int width=card.Px(104);
+        foreach(string value in new[]{"Thinking…","Writing…","Complete","Retry"})
+            width=Math.Max(width,TextRenderer.MeasureText(value,status.Font).Width+card.Px(8));
+        status.SetBounds(right-width,card.Px(21),width,card.Px(34));
+        card.Heading.Width=status.Left-card.Px(10)-card.Heading.Left;
+    }
     void Layout(int height){
         int w=area.Width,margin=card.Px(24);
         card.SuspendLayout();
         card.ResizePanel(new Rectangle(area.Location,new Size(w,height)),true);
-        state.Width=card.Px(102);
-        state.Left=w-card.Px(76)-state.Width;
+        if(!state.Visible)LayoutHeader(card,state);
         target.Width=w-2*margin;
         text.SetBounds(card.Px(36),card.Px(130),w-card.Px(72),height-card.Px(260));
         send.Location=new Point(w-margin-send.Width,height-card.Px(108));
@@ -513,6 +526,7 @@ sealed class ReplyPanel : IDisposable {
         timer.Stop();
         state.Visible=text.Visible=false;
         card.ResizePanel(home,false);
+        card.Heading.Width=card.Px(222);
         for(int i=0;i<controls.Length;i++)controls[i].Bounds=initial[i];
     }
     public void Dispose(){timer.Dispose();}

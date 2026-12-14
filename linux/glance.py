@@ -591,10 +591,10 @@ class Glance:
             screen = self.window.get_display()
             monitor = screen.get_monitor_at_window(self.window.get_window())
             area = monitor.get_workarea()
-            width = min(area.width - 32, 416, max(374, (area.height - 32) * 3 // 5))
+            width = min(area.width - 32, 384)
             top = area.y + 16
             left = area.x + area.width - width - 16
-            height = min(area.height - 32, max(width * 3 // 2, (area.height - 32) * 2 // 3))
+            height = min(area.height - 32, width)
             dock = [width, height, area.height - 32, height]
             self.window.set_position(Gtk.WindowPosition.NONE)
             self.window.resize(width, height)
@@ -624,6 +624,8 @@ class Glance:
                 return
             if question:
                 buf.insert_with_tags(buf.get_end_iter(), chunk, question_style)
+                view.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
+                return
             else:
                 if self.pending:
                     status.set_text("Writing…")

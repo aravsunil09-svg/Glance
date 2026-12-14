@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.4.0")]
 class Glance : Form {
     CaptureKey hotkey=new CaptureKey();
     ToolStripItem capture;
@@ -357,8 +357,8 @@ class Glance : Form {
                     last=text;
                     history.Add(new[]{question,text});
                     if(history.Count>6)history.RemoveAt(0);
-                    if(!started)answer.AppendText(text);
                     panel.Status("Complete");
+                    if(!started)answer.AppendText(text);
                     answer.SelectionStart=answer.TextLength;answer.ScrollToCaret();
                     ((QuestionField)prompt).Hint="Ask a follow-up";
                     prompt.Clear();copy.Text="Copy answer";copy.Visible=true;

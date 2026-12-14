@@ -3,6 +3,7 @@ from unittest.mock import patch
 import tempfile
 from pathlib import Path
 import time
+import threading
 import cairo
 import core
 import themes
@@ -89,11 +90,11 @@ with tempfile.TemporaryDirectory() as directory:
             while app.pending and time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
             assert not app.pending
-            while app.window.get_size()[0] > 416 and time.monotonic() < deadline:
+            while app.window.get_size()[0] > 384 and time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
                 time.sleep(.002)
             width, height = app.window.get_size()
-            assert height > width and width <= 416, (width, height)
+            assert height > width and width <= 384, (width, height)
             ask.assert_called_once()
             assert ask.call_args.args[2] == question
             assert ask.call_args.args[3].startswith(b"\x89PNG")
@@ -107,7 +108,9 @@ with tempfile.TemporaryDirectory() as directory:
             assert ask.call_args.args[4] == ((question, "OK"),)
             assert "Done" in [b.get_label() for b in buttons(app.window)]
     app.review(image)
+    ready = threading.Event()
     def stream(connection, key, question, png, history, update):
+        assert ready.wait(6)
         for _ in range(12):
             update("A long reply that should expand the panel.\n" * 8)
         return "Finished"
@@ -116,12 +119,17 @@ with tempfile.TemporaryDirectory() as directory:
         click("Explain")
         area = app.window.get_display().get_monitor_at_window(app.window.get_window()).get_workarea()
         deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and tuple(app.window.get_size()) != (384, 384):
+            Gtk.main_iteration_do(False)
+            time.sleep(.002)
+        assert tuple(app.window.get_size()) == (384, 384), app.window.get_size()
+        ready.set()
         while time.monotonic() < deadline and (app.pending or app.window.get_size()[1] != area.height-32):
             Gtk.main_iteration_do(False)
             time.sleep(.002)
         width, height = app.window.get_size()
         assert height == area.height-32, (width, height, area.height)
-        assert 374 <= width <= 416 and height > width, (width, height)
+        assert 374 <= width <= 384 and height > width, (width, height)
         assert app.window.get_position()[0] == area.x + area.width-width-16
         print("GTK streaming sidebar placement and growth passed")
     print("GTK one-click requests, duplicate protection and responses passed")
