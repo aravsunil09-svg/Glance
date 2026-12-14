@@ -25,8 +25,24 @@ static class Updates {
         using(var sha=SHA256.Create())
             return data.Length>0 && digest=="sha256:"+BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant();
     }
+    static string BackupName(string filename,string source){
+        using(var sha=SHA256.Create())
+        using(var stream=File.OpenRead(source))
+            return filename+"."+BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","")+".glance-old";
+    }
+    // A running executable can be renamed but usually remains locked until exit.
+    internal static void Cleanup(string filename){
+        try{
+            foreach(string path in Directory.EnumerateFiles(Path.GetDirectoryName(filename),"*.glance-old")){
+                if(!path.StartsWith(filename+".",StringComparison.OrdinalIgnoreCase) ||
+                    path.Length!=filename.Length+65+".glance-old".Length ||
+                    (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
+                if(path==BackupName(filename,path))File.Delete(path);
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
     internal static void Install(string filename,byte[] data){
-        string previous=filename+"."+Guid.NewGuid().ToString("N")+".glance-old";
+        string previous=BackupName(filename,filename);
         string temp=filename+"."+Guid.NewGuid().ToString("N")+".tmp";
         if(File.Exists(previous))throw new IOException();
         using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write))stream.Write(data,0,data.Length);
@@ -79,6 +95,7 @@ static class Updates {
     }
     internal static void Start(NotifyIcon tray){
         icon=tray;
+        Cleanup(Application.ExecutablePath);
         clock=new System.Windows.Forms.Timer{Interval=3600000};
         clock.Tick+=(s,e)=>Daily();
         clock.Start();

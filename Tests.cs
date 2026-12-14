@@ -230,6 +230,13 @@ class Tests {
         Check(Updates.Verified(Encoding.UTF8.GetBytes("abc"),digest) && !Updates.Verified(new byte[]{1},digest),"verify update bytes");
         string tempUpdate=Path.GetTempFileName();
         try{
+            string backup=tempUpdate+"."+digest.Substring(7).ToUpperInvariant()+".glance-old";
+            File.WriteAllText(backup,"changed");
+            Updates.Cleanup(tempUpdate);
+            Check(File.Exists(backup),"preserve unrelated backup");
+            File.WriteAllText(backup,"abc");
+            Updates.Cleanup(tempUpdate);
+            Check(!File.Exists(backup),"clean old executable after exit");
             Updates.Install(tempUpdate,Encoding.UTF8.GetBytes("abc"));
             Check(File.ReadAllText(tempUpdate)=="abc","replace local test build");
         }finally{File.Delete(tempUpdate);}
