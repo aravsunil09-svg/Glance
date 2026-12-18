@@ -10,7 +10,7 @@ import time
 import urllib.request
 import core
 
-VERSION = "1.3.4"
+VERSION = "1.3.5"
 REPO = "aravsunil09-svg/Glance"
 DEBIAN = Path(__file__).resolve().parent == Path("/usr/lib/glance-overlay")
 

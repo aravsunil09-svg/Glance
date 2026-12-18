@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.5.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -481,6 +481,7 @@ class Glance : Form {
                 answer.SelectedText=(history.Count==0?"":"\n\n")+question+"\n\n";
                 answer.SelectionColor=Palette.TextOn(Card.Surface);
                 answer.ScrollToCaret();
+                if(history.Count==0)panel.Present();
                 int responseStart=answer.TextLength;
                 bool started=false;
                 try {
@@ -515,6 +516,7 @@ class Glance : Form {
                             foreach(var shortcut in shortcuts)shortcut.Visible=true;
                             preview.Visible=size.Visible=hint.Visible=caption.Visible=status.Visible=true;
                             status.Text=error;
+                            c.Refresh();
                         }else{answer.Rtf=previous;panel.Status("Retry");copy.Visible=true;MessageBox.Show(c,error);}
                     }
                 } finally {
@@ -576,6 +578,7 @@ class Glance : Form {
                     }
                     last=history[history.Count-1][1];
                     copy.Visible=true;
+                    panel.Present();
                     ((QuestionField)prompt).Hint="Ask a follow-up";
                 }
                 prompt.Focus();

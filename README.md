@@ -4,9 +4,9 @@ Select part of your screen, review the crop, and ask a vision model about it. **
 
 The default Twilight overlay is slightly translucent on Windows and on Linux with a compositor. The selection and screenshot preview stay fully opaque at every theme opacity. Drag the title to move it. Press Esc to close it.
 
-## Glance 1.3.4
+## Glance 1.3.5
 
-[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.3.4). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, capture shortcut and themes carry over. Assign global action keys explicitly after upgrading.
+[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.3.5). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, capture shortcut and themes carry over. Assign global action keys explicitly after upgrading.
 
 - **Capture and send.** In Windows Settings → Action shortcuts, click Not bound beside Explain, press Ctrl+Alt+Space and save. Close Settings. From another app, press those keys and drag over the region. Releasing the mouse sends that crop with the current prompt for the bound slot and opens the reply sidebar. Escape cancels before sending. The regular capture key still opens the four choices. Backspace while recording clears a global binding. Retake and Copy answer remain in-window shortcuts. The four action keys start unassigned, including for upgrades from 1.3.0.
 - **Linux action shortcuts.** In Settings → Action shortcuts, copy a command and bind it with your desktop keyboard settings. For example, bind Ctrl+Alt+Space to **glance --action 1**. Slots 1–4 follow your custom actions in order. The app displays an absolute command for portable installs. Use the desktop keyring for hosted provider keys to avoid entering them each time. On Wayland the system screenshot portal may require approval before the crop selector appears.
@@ -65,7 +65,7 @@ Glance uses GTK 3 and Python 3.9+. The capture window runs on demand and exits w
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_1.3.4_all.deb
+    sudo apt install ./glance-overlay_1.3.5_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 

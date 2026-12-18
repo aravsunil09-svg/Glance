@@ -561,6 +561,25 @@ class Tests {
                   dock.Right==monitor.Right-16*scale && monitor.Contains(dock),"square sidebar "+monitor.Width);
         }
         ThemeBook.Current=Palette.Preset(4);
+        using(var review=new ReviewCard()){
+            review.TopMost=false;
+            review.Location=new Point(-20000,-20000);
+            int side=review.Px(384);
+            review.ResizePanel(new Rectangle(review.Location,new Size(side,side)),true);
+            var original=HeaderSample(review);
+            // Windows may resize the native client area during a display transition
+            // without passing through ResizePanel. Check the newly exposed strip.
+            foreach(int extra in new[]{56,12,95,24,0}){
+                review.ClientSize=new Size(side,side+review.Px(extra));
+                using(var frame=new Bitmap(review.ClientSize.Width,review.ClientSize.Height)){
+                    using(var g=Graphics.FromImage(frame))review.PaintBackdrop(g,0,0);
+                    for(int y=review.Px(30);y<frame.Height-review.Px(30);y+=7)
+                        if(frame.GetPixel(review.Px(12),y).A!=255)
+                            throw new Exception("Missing sidebar background after resize");
+                    Check(HeaderSample(review)==original,"sidebar backdrop covers client after resize");
+                }
+            }
+        }
         using(var source=new Bitmap(32,32))
         using(var output=new Bitmap(32,32)){
             using(var g=Graphics.FromImage(source))g.Clear(Color.CornflowerBlue);
@@ -607,6 +626,13 @@ class Tests {
                         card.TopMost=false;
                         card.Location=new Point(-20000,-20000);
                         bool followed=false;
+                        int frames=0;
+                        card.Paint+=(sender,paint)=>{
+                            // A transparent child can trigger a small background paint by itself.
+                            // Count only a full sidebar repaint spanning the exposed margins.
+                            if(card.Sidebar && paint.ClipRectangle.Contains(card.Px(12),card.Px(86)) &&
+                                paint.ClipRectangle.Contains(card.Width-card.Px(12),card.Height-card.Px(70)))frames++;
+                        };
                         int initialHeight=0,updates=0,resizes=0;
                         Color header=Color.Empty;
                         var start=DateTime.UtcNow;
@@ -614,6 +640,7 @@ class Tests {
                             var preview=(OpaquePreview)Array.Find(card.OwnedForms,f=>f is OpaquePreview);
                             if(name=="Explain"){
                                 Check(!preview.Visible && card.Sidebar && !FindButton(card,name).Visible,"global action skips preview and sends on selection");
+                                Check(frames>0,"shortcut paints full sidebar before waiting");
                                 timer.Start();return;
                             }
                             Check(preview!=null && preview.Visible && preview.Opacity==1,"fully opaque preview");
@@ -633,6 +660,7 @@ class Tests {
                             btn.PerformClick();
                             btn.PerformClick();
                             Check(!preview.Visible,"preview hides when sending");
+                            Check(frames>0,"action paints full sidebar before waiting");
                             var area=Screen.FromControl(card).WorkingArea;
                             Check(card.Sidebar && card.Right==area.Right-card.Px(16) && card.Top==area.Top+card.Px(16),"sidebar anchored right");
                             Check(card.Height==card.Width && card.Width<=card.Px(384),"square before first token");

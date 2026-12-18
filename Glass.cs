@@ -188,17 +188,11 @@ sealed class OpaquePreview : Form {
     }
 }
 
-// Buffer the native child windows together when the reply and footer move.
+// The translucent form already double-buffers its own backdrop. Leave child
+// painting to WinForms so a second compositor cannot defer the parent frame.
 sealed class ReviewCard : Card {
     internal Action<int> StartAction;
     public ReviewCard():base("Glance",502){}
-    protected override CreateParams CreateParams{
-        get{
-            var cp=base.CreateParams;
-            cp.ExStyle|=0x02000000; // WS_EX_COMPOSITED
-            return cp;
-        }
-    }
 }
 
 class Card : Form {
@@ -428,9 +422,12 @@ class Card : Form {
         g.Restore(state);
     }
     internal void PaintBackdrop(Graphics target,int left,int top){
-        if(scale<=0 || Width<2 || Height<2){target.Clear(Ink);return;}
-        if(backdrop==null){
-            backdrop=new Bitmap(Width,Height);
+        if(scale<=0 || ClientSize.Width<2 || ClientSize.Height<2){target.Clear(Ink);return;}
+        // Bounds changes can trigger paints synchronously, before the final
+        // client size is known. Never reuse an intermediate-sized backdrop.
+        if(backdrop==null || backdrop.Size!=ClientSize){
+            if(backdrop!=null)backdrop.Dispose();
+            backdrop=new Bitmap(ClientSize.Width,ClientSize.Height);
             using(var g=Graphics.FromImage(backdrop)){
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.Clear(Ink);
@@ -615,6 +612,12 @@ sealed class ReplyPanel : IDisposable {
         Layout(goal);
         state.Visible=true;state.BringToFront();
         text.Visible=true;text.BringToFront();
+    }
+    // Opening can run in Load (still hidden) or during a button click.
+    // Commit the whole visible frame once, after the question is in place.
+    // Keep token and resize updates on the existing batched paint path.
+    public void Present(){
+        if(card.Visible && card.Sidebar)card.Refresh();
     }
     public void Status(string value){waiting=false;state.Text=value;}
     internal static void LayoutHeader(Card card,Label status){
