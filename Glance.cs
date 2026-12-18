@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.4.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -56,6 +56,7 @@ class Glance : Form {
     Form active;
     bool busy;
     [STAThread] static void Main(string[] args) {
+        Equations.Initialize();
         bool updated=args.Length==2 && args[0]=="--after-update";
         if(updated && !Updates.WaitForPrevious(args[1]))return;
         SetProcessDpiAwarenessContext(new IntPtr(-4));

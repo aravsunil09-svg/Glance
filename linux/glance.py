@@ -22,6 +22,7 @@ PORTAL = "org.freedesktop.portal.Desktop"
 REQUEST = "org.freedesktop.portal.Request"
 import themes
 import features
+import equations
 import updates
 gi.require_version("Pango", "1.0")
 from gi.repository import Pango
@@ -1026,6 +1027,15 @@ class Glance:
 
         def render(value):
             for segment, style in features.markdown(value):
+                if style in ("display", "math"):
+                    try:
+                        ink = themes.text_on(self.theme["Colors"][1])
+                        formula = equations.render(segment, style == "display", ink, dock[0] - 64)
+                        buf.insert_pixbuf(buf.get_end_iter(), formula)
+                        continue
+                    except Exception:
+                        # Keep unsupported or incomplete TeX readable and copyable.
+                        style = "code"
                 if style in tags:
                     buf.insert_with_tags(buf.get_end_iter(), segment, tags[style])
                 else:

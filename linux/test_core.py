@@ -24,6 +24,15 @@ class ReleaseFeatures(unittest.TestCase):
         self.assertIn(("**raw**", "code"), spans)
         self.assertEqual("".join(t for t, _ in spans), "Title\n•  text and code\n**raw**")
 
+    def test_math(self):
+        text = "Let " + r"\(u=\pi\ln x\)" + "\n\\[\n" + r"\frac{x_1}{x_2}" + "\n\\]\n"
+        spans = list(features.markdown(text + r"**$x_1$** $$a^2$$ `$x$` $5 and $10"))
+        self.assertEqual([v for v, k in spans if k == "math"], [r"\(u=\pi\ln x\)", "$x_1$"])
+        self.assertEqual([v for v, k in spans if k == "display"], ["\\[\n\\frac{x_1}{x_2}\n\\]", "$$a^2$$"])
+        self.assertIn(("$x$", "code"), spans)
+        self.assertIn("$5 and $10", "".join(v for v, _ in spans))
+        self.assertEqual(list(features.markdown("```tex\n$x$\n```")), [("$x$", "code")])
+
     def test_shared_theme(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "theme.json"

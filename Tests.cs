@@ -155,6 +155,7 @@ class Tests {
         }
     }
     [STAThread] static void Main(string[] args){
+        Equations.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         if(args.Length>0){
             if(args[0]=="--after-update"){
@@ -286,6 +287,27 @@ class Tests {
             Check(view.Text=="Question\nTitle\n•  text and code\n**raw**","Markdown reply and literal code");
             view.Select(view.Text.IndexOf("text"),4);
             Check(view.SelectionFont.Bold,"Markdown emphasis");
+        }
+        using(var view=new RichTextBox{ReadOnly=true,Width=305,BackColor=Color.FromArgb(28,47,60),
+              ForeColor=Color.White,Font=new Font("Segoe UI",12)}){
+            view.CreateControl();
+            string integral=@"I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx";
+            using(var bmp=Equations.Typeset(integral,true,16,280,view.ForeColor,view.BackColor)){
+                int ink=0;
+                for(int x=0;x<bmp.Width;x++)
+                    for(int y=0;y<bmp.Height;y++)if(bmp.GetPixel(x,y).R>150)ink++;
+                Check(ink>100 && bmp.Height>40 && bmp.Width<=280,"typeset integral with limits and stacked fraction");
+            }
+            var styles=new System.Collections.Generic.List<string>();
+            string math="\\[\n"+integral+"\n\\]\n"+@"Let \(u=\pi\ln x\), $x_1$ and $$\boxed{2}$$.";
+            Markdown.Parse(math,(v,style)=>{if(style=="math" || style=="display")styles.Add(style);});
+            Check(String.Join(",",styles)=="display,math,math,display","all four math delimiters");
+            Markdown.Render(view,0,math+"\n`$a$` $5 and $10\n```tex\n\\(x\\)\n```");
+            Check(view.Rtf.Contains(@"\pict") && !view.Text.Contains(@"\int") && !view.Text.Contains(@"\boxed") &&
+                view.Text.Contains(@"$a$") && view.Text.Contains("$5 and $10") && view.Text.Contains(@"\(x\)"),
+                "reply embeds equations and preserves code and prices");
+            Markdown.Render(view,0,@"\(\unknown{2}\) and \[unfinished");
+            Check(view.Text.Contains("unknown") && view.Text.Contains("unfinished"),"unsupported math remains readable");
         }
         var exported=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(Palette.Preset(4));
         Check(ThemeEditor.Decode(exported).Liquid,"shared theme round trip");

@@ -4,7 +4,34 @@ import re
 TOKEN = re.compile(r"`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|(?<!\w)\*[^*]+\*(?!\w)|(?<!\w)_[^_]+_(?!\w)|~~[^~]+~~")
 
 
+DELIMITERS = re.compile(r"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\\[(?s:.{1,1200}?)\\\]|\\\((?s:.{1,1200}?)\\\)|\$\$(?s:.{1,1200}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,1200}?(?<![\s\\])\$(?![\d$]))")
+PLACEHOLDER = re.compile(r"\uE000([0-9]+)\uE001")
+
+
 def markdown(source):
+    formulas = []
+
+    def protect(match):
+        raw = match.group()
+        if raw.lstrip().startswith("`") or len(formulas) >= 128:
+            return raw
+        formulas.append(raw)
+        return f"\uE000{len(formulas)-1}\uE001"
+
+    masked = DELIMITERS.sub(protect, source.replace("\r", "").replace("\uE000", "\uFFFD"))
+    for segment, style in _markdown(masked):
+        pos = 0
+        for match in PLACEHOLDER.finditer(segment):
+            if match.start() > pos:
+                yield segment[pos:match.start()], style
+            raw = formulas[int(match[1])]
+            yield raw, "display" if raw.startswith((r"\[", "$$")) else "math"
+            pos = match.end()
+        if pos < len(segment):
+            yield segment[pos:], style
+
+
+def _markdown(source):
     fenced = False
     first = True
     for line in source.replace("\r", "").split("\n"):

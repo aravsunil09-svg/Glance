@@ -9,6 +9,15 @@ import core
 import archive
 from cryptography.fernet import Fernet
 import themes
+import equations
+import features
+
+for expr in (r"\[I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx\]",
+             r"\(x=1\Rightarrow u=0\)", r"$$-\cos(37\pi)+\cos(0)=1+1=\boxed{2}$$"):
+    (raw, style), = features.markdown(expr)
+    formula = equations.render(raw, style == "display", "#FAFAFA", 290)
+    assert 20 < formula.get_width() <= 290 and formula.get_height() > 10
+print("GTK equation rendering passed")
 from glance import bindings, Glance, Gtk, GdkPixbuf, CSS, opaque_image, draw_selection
 
 style = Gtk.CssProvider()

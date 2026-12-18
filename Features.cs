@@ -119,7 +119,29 @@ static class Bindings {
 
 static class Markdown {
     static readonly Regex Token=new Regex(@"`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|(?<!\w)\*[^*]+\*(?!\w)|(?<!\w)_[^_]+_(?!\w)|~~[^~]+~~");
+    // Protect TeX before Markdown interprets * or _ inside a formula.
+    static readonly Regex Delimiters=new Regex(@"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\\[(?s:.{1,1200}?)\\\]|\\\((?s:.{1,1200}?)\\\)|\$\$(?s:.{1,1200}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,1200}?(?<![\s\\])\$(?![\d$]))");
+    static readonly Regex Placeholder=new Regex(@"\uE000([0-9]+)\uE001");
     public static void Parse(string source,Action<string,string> emit){
+        var formulas=new List<string>();
+        string masked=Delimiters.Replace(source.Replace("\r","").Replace('\uE000','\uFFFD'),m=>{
+            string v=m.Value;
+            if(v.TrimStart().StartsWith("`") || formulas.Count>=128)return v;
+            formulas.Add(v);
+            return "\uE000"+(formulas.Count-1)+"\uE001";
+        });
+        ParseText(masked,(s,kind)=>{
+            int pos=0;
+            foreach(Match m in Placeholder.Matches(s)){
+                if(m.Index>pos)emit(s.Substring(pos,m.Index-pos),kind);
+                string v=formulas[int.Parse(m.Groups[1].Value)];
+                emit(v,v.StartsWith(@"\[") || v.StartsWith("$$")?"display":"math");
+                pos=m.Index+m.Length;
+            }
+            if(pos<s.Length)emit(s.Substring(pos),kind);
+        });
+    }
+    static void ParseText(string source,Action<string,string> emit){
         bool fenced=false,first=true;
         foreach(string raw in source.Replace("\r","").Split('\n')){
             string line=raw;
@@ -152,6 +174,11 @@ static class Markdown {
         using(var strike=new Font(box.Font,FontStyle.Strikeout))
         using(var mono=new Font("Consolas",box.Font.SizeInPoints)){
             Parse(source,(v,kind)=>{
+                if(kind=="math" || kind=="display"){
+                    int n=v.StartsWith("$") && !v.StartsWith("$$")?1:2;
+                    if(Equations.Insert(box,v.Substring(n,v.Length-2*n),kind=="display"))return;
+                    kind="code";
+                }
                 box.SelectionFont=kind=="code"?mono:kind=="heading"?heading:kind=="bold"?bold:
                     kind=="strike"?strike:kind=="italic"?italic:box.Font;
                 box.SelectionColor=kind=="quote"||kind=="heading"?Palette.Visible(Card.Sky,Card.Surface):Palette.TextOn(Card.Surface);
