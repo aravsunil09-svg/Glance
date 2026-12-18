@@ -527,6 +527,7 @@ sealed class ReplyPanel : IDisposable {
     Rectangle home,area;
     int goal,openingHeight,titleWidth;
     bool waiting;
+    LiveMath live;
     public ReplyPanel(Card card,RichTextBox text,TextBox input,Control send,Control copy,Control retake,Control target){
         this.card=card;this.text=text;this.prompt=input.Parent;
         this.send=send;this.copy=copy;this.retake=retake;this.target=target;
@@ -554,10 +555,12 @@ sealed class ReplyPanel : IDisposable {
     public void Discard(){
         timer.Stop();
         queued.Clear();
+        live=null;
         goal=card.Height;
     }
     public void Format(int start,string source){
         queued.Clear();
+        live=null;
         var handle=text.Handle;
         SendMessage(handle,WM_SETREDRAW,IntPtr.Zero,IntPtr.Zero);
         try{
@@ -582,7 +585,8 @@ sealed class ReplyPanel : IDisposable {
             if(append){
                 string batch=queued.ToString();
                 queued.Clear();
-                text.AppendText(batch);
+                if(live==null)live=new LiveMath();
+                live.Append(text,batch);
             }
             if(goal>card.Height)Layout(goal);
             if(card.Height>=area.Height)text.ScrollToCaret();

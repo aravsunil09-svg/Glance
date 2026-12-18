@@ -1025,7 +1025,7 @@ class Glance:
                 "italic": buf.create_tag("italic", style=Pango.Style.ITALIC),
                 "strike": buf.create_tag("strike", strikethrough=True)}
 
-        def render(value):
+        def render(value, schedule=True):
             for segment, style in features.markdown(value):
                 if style in ("display", "math"):
                     try:
@@ -1040,7 +1040,8 @@ class Glance:
                     buf.insert_with_tags(buf.get_end_iter(), segment, tags[style])
                 else:
                     buf.insert(buf.get_end_iter(), segment)
-            GLib.timeout_add(25, grow)
+            if schedule:
+                GLib.timeout_add(25, grow)
 
         view.get_style_context().add_class("reply")
         dock = None
@@ -1081,7 +1082,7 @@ class Glance:
             growing = dock[1] < desired
             return growing
 
-        def append(chunk, question=False):
+        def append(chunk, question=False, live=None):
             nonlocal growing
             if core.closing.is_set() or not dock:
                 return
@@ -1092,7 +1093,14 @@ class Glance:
             else:
                 if self.pending and status.get_text() != "Writing…":
                     status.set_text("Writing…")
-                buf.insert(buf.get_end_iter(), chunk)
+                for kind, value in live.feed(chunk):
+                    if kind == "formula":
+                        render(value, schedule=False)
+                    elif kind == "remove":
+                        start = buf.get_iter_at_offset(buf.get_char_count() - value)
+                        buf.delete(start, buf.get_end_iter())
+                    else:
+                        buf.insert(buf.get_end_iter(), value)
             if not growing:
                 growing = True
                 GLib.timeout_add(25, grow)
@@ -1162,6 +1170,7 @@ class Glance:
             batches = []
             lock = threading.Lock()
             streamed = False
+            live = features.LiveMath()
 
             def delta(chunk):
                 with lock:
@@ -1176,7 +1185,7 @@ class Glance:
                     batches.clear()
                 if batch:
                     streamed = True
-                    append(batch)
+                    append(batch, live=live)
                 return True
 
             # Drain on the GTK thread, independent of provider chunk frequency.

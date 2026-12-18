@@ -200,6 +200,11 @@ class Tests {
             if(turn.Contains("Question: More") || (turn.Contains("Current question: More") && !turn.Contains("mock plan reply")))return;
             string tally=Environment.GetEnvironmentVariable("GLANCE_TEST_COUNT");
             if(!String.IsNullOrEmpty(tally))File.AppendAllText(tally,"x");
+            if(turn.Contains("Question: test question") && !String.IsNullOrEmpty(tally)){
+                Console.WriteLine("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"First \\\\(x^2\\\\) then \"}}");
+                Console.Out.Flush();
+                if(!SpinWait.SpinUntil(()=>File.Exists(tally+".seen"),5000))return;
+            }
             if(turn.Contains("Explain the visible error")){
                 for(int i=0;i<600;i++){
                     Console.WriteLine("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"stream \"}}");
@@ -306,6 +311,19 @@ class Tests {
             Check(view.Rtf.Contains(@"\pict") && !view.Text.Contains(@"\int") && !view.Text.Contains(@"\boxed") &&
                 view.Text.Contains(@"$a$") && view.Text.Contains("$5 and $10") && view.Text.Contains(@"\(x\)"),
                 "reply embeds equations and preserves code and prices");
+            view.Text="Question\n";
+            var live=new LiveMath();
+            live.Append(view,"First \\");
+            live.Append(view,"[\n"+integral+"\n\\");
+            Check(view.Text=="Question\nFirst ","hold split equation until its closing delimiter");
+            live.Append(view,"] then ");
+            Check(view.Rtf.Contains(@"\pict") && view.Text.EndsWith(" then "),"streaming integral appears before completion");
+            int length=view.TextLength;
+            foreach(char c in @"\(a_1\) $x^2$ $$\sqrt{2}$$ $2+3$ done")live.Append(view,c.ToString());
+            Check(view.TextLength==length+4+3+5 && view.Text.EndsWith(" done"),"live math inserts four more pictures exactly once");
+            live.Append(view,"\n`$x$` \n```tex\n\\(a\\)\n```\n$5 and $10");
+            Check(view.Text.EndsWith("$5 and $10") && view.Text.Contains(@"`$x$`") && view.Text.Contains(@"\(a\)"),
+                  "streaming math preserves code and currency");
             Markdown.Render(view,0,@"\(\unknown{2}\) and \[unfinished");
             Check(view.Text.Contains("unknown") && view.Text.Contains("unfinished"),"unsupported math remains readable");
         }
@@ -675,6 +693,18 @@ class Tests {
                         };
                         timer.Tick+=(s,e)=>{
                             done=FindButton(card,"Copy answer").Visible;
+                            if(name=="Send"){
+                                foreach(Control item in card.Controls)if(item is RichTextBox){
+                                    var reply=(RichTextBox)item;
+                                    if(!done && reply.Text.EndsWith(" then ") && reply.Rtf.Contains(@"\pict") && !File.Exists(tally+".seen")){
+                                        File.WriteAllText(tally+".seen","visible");
+                                        Check(true,"live math visible while provider is still writing");
+                                    }
+                                    if(done)Check(File.Exists(tally+".seen") && reply.Text.EndsWith("mock plan reply") &&
+                                        System.Text.RegularExpressions.Regex.Matches(reply.Rtf,@"\\pict").Count==1,
+                                        "live math remains exactly once in final reply");
+                                }
+                            }
                             if(done && name=="Debug"){
                                 RichTextBox view=null;
                                 foreach(Control child in card.Controls)if(child is RichTextBox)view=(RichTextBox)child;
@@ -704,6 +734,7 @@ class Tests {
                 Check(done && File.ReadAllText(tally)==(name=="Explain"?"xx":"x"),"overlay requests "+name);
                 Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",null);
                 File.Delete(tally);
+                File.Delete(tally+".seen");
             }
         }
         foreach(int preset in new[]{0,4})

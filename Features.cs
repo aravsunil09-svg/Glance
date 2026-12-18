@@ -121,6 +121,10 @@ static class Markdown {
     static readonly Regex Token=new Regex(@"`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|(?<!\w)\*[^*]+\*(?!\w)|(?<!\w)_[^_]+_(?!\w)|~~[^~]+~~");
     // Protect TeX before Markdown interprets * or _ inside a formula.
     static readonly Regex Delimiters=new Regex(@"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\\[(?s:.{1,1200}?)\\\]|\\\((?s:.{1,1200}?)\\\)|\$\$(?s:.{1,1200}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,1200}?(?<![\s\\])\$(?![\d$]))");
+    // During streaming an unclosed code span is still literal. Hold the tail
+    // of an open formula (including a split opener) until it can be typeset.
+    internal static readonly Regex LiveTokens=new Regex(Delimiters.ToString()+
+        @"|`[^`\n]*(?=\n|\z)|(?<pending>(?<!\\)(?:\\\z|(?:\\\[|\\\(|\$\$)(?s:.{0,1200})\z|(?<!\$)\$(?![\s\d$])[^$\n]{0,1200}\z))");
     static readonly Regex Placeholder=new Regex(@"\uE000([0-9]+)\uE001");
     public static void Parse(string source,Action<string,string> emit){
         var formulas=new List<string>();
@@ -187,5 +191,42 @@ static class Markdown {
             box.SelectionFont=box.Font;
             box.SelectionColor=Palette.TextOn(Card.Surface);
         }
+    }
+}
+
+// Keep only the raw suffix after the last equation. The displayed prefix
+// can contain RichEdit objects, whose offsets differ from the LaTeX source.
+sealed class LiveMath {
+    readonly System.Text.StringBuilder tail=new System.Text.StringBuilder();
+    int written,count;
+    static readonly char[] markers={'\\','$',']',')','`'};
+    bool tracking;
+    internal void Append(RichTextBox box,string batch){
+        batch=batch.Replace("\r","");
+        tail.Append(batch);
+        if(!tracking && batch.IndexOfAny(markers)<0){
+            box.AppendText(batch);
+            written+=batch.Length;
+            return;
+        }
+        tracking=true;
+        string source=tail.ToString();
+        int consumed=0,visible=source.Length;
+        foreach(Match m in Markdown.LiveTokens.Matches(source)){
+            if(m.Value.TrimStart().StartsWith("`"))continue;
+            if(count>=128)break;
+            if(m.Groups["pending"].Success){visible=m.Index;break;}
+            // A numeric dollar span may initially look like a price. Replace
+            // those characters in the same selection as the inline picture.
+            int remove=Math.Max(0,written-m.Index);
+            if(m.Index>written)box.AppendText(source.Substring(written,m.Index-written));
+            Markdown.Render(box,box.TextLength-remove,m.Value);
+            consumed=written=m.Index+m.Length;
+            count++;
+        }
+        if(visible>written)box.AppendText(source.Substring(written,visible-written));
+        written=Math.Max(visible,written)-consumed;
+        tail.Remove(0,consumed);
+        if(consumed>0)tracking=tail.ToString().IndexOfAny(markers)>=0;
     }
 }

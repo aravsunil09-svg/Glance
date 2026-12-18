@@ -33,6 +33,26 @@ class ReleaseFeatures(unittest.TestCase):
         self.assertIn("$5 and $10", "".join(v for v, _ in spans))
         self.assertEqual(list(features.markdown("```tex\n$x$\n```")), [("$x$", "code")])
 
+    def test_live_equations(self):
+        live = features.LiveMath()
+        self.assertEqual(list(live.feed("First \\")), [("text", "First ")])
+        self.assertEqual(list(live.feed("[\n\\frac{1}{2}\n\\")), [])
+        self.assertEqual(list(live.feed("] then ")), [
+            ("formula", "\\[\n\\frac{1}{2}\n\\]"), ("text", " then ")])
+        source = r"\(a_1\) $x^2$ $$\sqrt{2}$$ $2+3$ done"
+        literal = "\n`$literal$`\n```tex\n\\(a\\)\n```\n$5 and $10"
+        for step in (1, 2, 5, 100):
+            output = ""
+            stream = features.LiveMath()
+            text = source + literal
+            for i in range(0, len(text), step):
+                for kind, value in stream.feed(text[i:i+step]):
+                    if kind == "remove":
+                        output = output[:-value]
+                    else:
+                        output += "#" if kind == "formula" else value
+            self.assertEqual(output, "# # # # done" + literal)
+
     def test_shared_theme(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "theme.json"
