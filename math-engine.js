@@ -1,0 +1,55 @@
+// One local typesetter for QuickJS on Windows and Node on Linux.
+// Only JSON data crosses stdin. No HTML, dynamic packages or file access in TeX.
+const {mathjax} = require("mathjax-full/js/mathjax.js");
+const {TeX} = require("mathjax-full/js/input/tex.js");
+const {SVG} = require("mathjax-full/js/output/svg.js");
+const {liteAdaptor} = require("mathjax-full/js/adaptors/liteAdaptor.js");
+const {RegisterHTMLHandler} = require("mathjax-full/js/handlers/html.js");
+const {AllPackages} = require("mathjax-full/js/input/tex/AllPackages.js");
+
+const adaptor = liteAdaptor();
+RegisterHTMLHandler(adaptor);
+const packages = AllPackages.filter(p => ![
+    "html", "action", "noerrors", "noundefined", "tagformat", "configmacros"
+].includes(p)).concat("physics");
+
+function render([source, display, em, width, ink]) {
+    if (source.length > 4096 || !/^#[a-f0-9]{6}$/i.test(ink) || width < 32 ||
+        /\\(?:href|url|includegraphics|require|input|include|style|class|cssId|unicode)\b/.test(source))
+        return null;
+    // Isolate macro definitions and equation counters between replies.
+    const input = new TeX({packages, maxBuffer: 8192, maxMacros: 1000,
+        formatError: (_, err) => { throw err; }});
+    const output = new SVG({fontCache: "none"});
+    const doc = mathjax.document("", {InputJax: input, OutputJax: output});
+    const node = doc.convert(source, {display, em, ex: em * .45, containerWidth: width});
+    const root = adaptor.firstChild(node);
+    const [x,y,w,h] = adaptor.getAttribute(root, "viewBox").split(/\s+/).map(Number);
+    if (!(w > 0 && h > 0)) return null;
+    const scale = Math.min(em / 1000, (width-6) / w);
+    if (scale < em / 3000) return null;
+    const W = Math.ceil(w*scale)+6, H = Math.ceil(h*scale)+(display?12:4);
+    if (W > 4096 || H > 2048 || W*H > 2000000) return null;
+    adaptor.setAttribute(root, "width", String(W));
+    adaptor.setAttribute(root, "height", String(H));
+    adaptor.setAttribute(root, "viewBox", [x-(W/scale-w)/2,y-(H/scale-h)/2,W/scale,H/scale].join(" "));
+    const svg = adaptor.outerHTML(root).replace(/currentColor/g,ink);
+    if (svg.length > 1500000 || /<(?:image|use|a|script|foreignObject)\b|href\s*=|url\s*\(|merror/i.test(svg))
+        return null;
+    return svg;
+}
+
+function reply(line) {
+    try { return JSON.stringify(render(JSON.parse(line))); }
+    catch (_) { return "null"; }
+}
+if (typeof std !== "undefined") {
+    let line;
+    while ((line = std.in.getline()) !== null) {
+        std.out.puts(reply(line) + "\n");
+        std.out.flush();
+    }
+} else {
+    require("node:readline").createInterface({input: process.stdin})
+        .on("line", line => process.stdout.write(reply(line) + "\n"));
+}

@@ -296,6 +296,18 @@ class Tests {
         using(var view=new RichTextBox{ReadOnly=true,Width=305,BackColor=Color.FromArgb(28,47,60),
               ForeColor=Color.White,Font=new Font("Segoe UI",12)}){
             view.CreateControl();
+            foreach(string formula in new[]{@"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
+                    @"\begin{aligned}a&=b+c\\&=d\end{aligned}",@"\mathbb{R}\xrightarrow{\alpha}\mathcal{F}",
+                    @"\ce{2H2 + O2 -> 2H2O}",@"\cancel{x}+\underbrace{a+b}_{n}",@"\braket{\psi|\phi}"}){
+                using(var rendered=MathEngine.Render(formula,true,16,280,Color.White,Color.Black)){
+                    Check(rendered!=null && rendered.Width<=280 && rendered.Height>12,"MathJax "+formula);
+                }
+            }
+            string bare=@"\begin{align*}x&=1\\y&=2\end{align*}";
+            Markdown.Render(view,0,bare);
+            Check(view.Rtf.Contains(@"\pict") && !view.Text.Contains("begin"),"MathJax standalone align");
+            view.Clear();
+            Check(MathEngine.Render(@"\includegraphics{file}",true,16,280,Color.White,Color.Black)==null,"MathJax blocks external content");
             string cases=@"\lfloor 2x\rfloor=
 \begin{cases}
 -1,&-\frac12\le x<0\\
@@ -303,7 +315,7 @@ class Tests {
 1,&\frac12\le x<1
 \end{cases}";
             using(var bitmap=Equations.Typeset(cases,true,16,280,Color.White,Color.Black)){
-                Check(bitmap.Height>100 && bitmap.Width<=280,"piecewise floor function fits sidebar");
+                Check(bitmap.Height>70 && bitmap.Width<=280,"piecewise floor function fits sidebar");
                 if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1")
                     bitmap.Save("obj/cases.png",System.Drawing.Imaging.ImageFormat.Png);
             }

@@ -1,5 +1,72 @@
 """Local math layout for the GTK reply buffer. No TeX subprocess or network."""
+import atexit
+import json
+import os
+from pathlib import Path
 import re
+import select
+import subprocess
+import time
+
+_worker = None
+_disabled = False
+
+
+def _stop():
+    global _worker
+    if _worker is not None:
+        _worker.kill()
+        _worker.wait()
+        _worker.stdin.close()
+        _worker.stdout.close()
+        _worker = None
+
+
+atexit.register(_stop)
+
+
+def _mathjax(source, display, color, width):
+    """Render one request at a time on the GTK thread with a bounded local worker."""
+    global _worker, _disabled
+    if _disabled:
+        return None
+    try:
+        if _worker is None:
+            engine = Path(__file__).with_name("engine.js")
+            if not engine.is_file():
+                engine = engine.parent.parent / "obj/math/engine.js"
+            _worker = subprocess.Popen(
+                ["/usr/bin/node", "--max-old-space-size=96", str(engine)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env={"PATH": "/usr/bin:/bin"})
+        payload = json.dumps([source, display, 20 if display else 16, width, color])
+        _worker.stdin.write(payload.encode("ascii") + b"\n")
+        _worker.stdin.flush()
+        deadline = time.monotonic() + 2.5
+        result = bytearray()
+        while not result.endswith(b"\n"):
+            remaining = deadline-time.monotonic()
+            if remaining <= 0 or not select.select([_worker.stdout], [], [], remaining)[0]:
+                raise TimeoutError()
+            data = os.read(_worker.stdout.fileno(), 65536)
+            if not data or len(result) + len(data) > 4000000:
+                raise ValueError("Invalid math response")
+            result.extend(data)
+        svg = json.loads(result)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        _stop()
+        _disabled = True
+        return None
+    if not svg:
+        return None
+    from gi.repository import GdkPixbuf, GLib
+    try:
+        loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+        loader.write(svg.encode("utf-8"))
+        loader.close()
+        return loader.get_pixbuf()
+    except GLib.Error:
+        return None
 
 _parser = None
 
@@ -47,6 +114,10 @@ def _cases(body, parse, width):
 
 
 def render(raw, display, color, width):
+    n = 1 if raw.startswith("$") and not display else 2
+    image = _mathjax(raw[n:-n], display, color, width)
+    if image is not None:
+        return image
     from gi.repository import GdkPixbuf, GLib
     import numpy as np
     from matplotlib.font_manager import FontProperties
@@ -55,7 +126,6 @@ def render(raw, display, color, width):
     global _parser
     if _parser is None:
         _parser = MathTextParser("agg")
-    n = 1 if raw.startswith("$") and not display else 2
     body = re.sub(r"\s+", " ", raw[n:-n].strip())
     body = re.sub(r"\\[dt]frac\b", r"\\frac", body)
     if len(body) > 1200 or "$" in body or width < 32:

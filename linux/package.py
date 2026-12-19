@@ -8,7 +8,7 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 OUT.mkdir(parents=True, exist_ok=True)
-VERSION = "1.3.10"
+VERSION = "1.4.0"
 
 
 def read(name):
@@ -49,7 +49,7 @@ Architecture: all
 Maintainer: Glance developers <glance@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: python3 (>= 3.9), python3-gi, python3-matplotlib, python3-gi-cairo, gir1.2-gtk-3.0, librsvg2-common, xdg-desktop-portal
+Depends: nodejs (>= 16), python3 (>= 3.9), python3-gi, python3-matplotlib, python3-gi-cairo, gir1.2-gtk-3.0, librsvg2-common, xdg-desktop-portal
 Recommends: libsecret-tools, python3-cryptography
 Description: Ask a vision model about a selected screen region
  GTK desktop screenshot assistant for X11 and Wayland.
@@ -69,10 +69,17 @@ files = {
     "./usr/share/icons/hicolor/scalable/apps/glance.svg": read("glance.svg"),
     "./usr/share/doc/glance-overlay/README.md": read("../README.md"),
 }
+engine = HERE.parent / "obj/math"
+if not (engine / "engine.js").is_file():
+    raise SystemExit("Build math first with npm ci --ignore-scripts and node build-math.js")
+for name in ("engine.js", "NOTICE.txt"):
+    files["./usr/lib/glance-overlay/" + name] = (engine / name).read_bytes()
 deb = b"!<arch>\n" + member("debian-binary", b"2.0\n")
 deb += member("control.tar.gz", archive({"./control": control.encode()}))
 deb += member("data.tar.gz", archive(files))
 (OUT / f"glance-overlay_{VERSION}_all.deb").write_bytes(deb)
 portable = {"glance/" + k: read(k) for k in ("glance.py", "equations.py", "features.py", "updates.py", "archive.py", "core.py", "themes.py", "icons.json", "glance.svg", "test_core.py")}
+for name in ("engine.js", "NOTICE.txt"):
+    portable["glance/" + name] = (engine / name).read_bytes()
 portable["glance/README.md"] = read("../README.md")
 (OUT / f"Glance-{VERSION}-linux.tar.gz").write_bytes(archive(portable))

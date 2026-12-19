@@ -6,7 +6,8 @@ import textwrap
 TOKEN = re.compile(r"`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|(?<!\w)\*[^*]+\*(?!\w)|(?<!\w)_[^_]+_(?!\w)|~~[^~]+~~")
 
 
-DELIMITERS = re.compile(r"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\\[(?s:.{1,1200}?)\\\]|\\\((?s:.{1,1200}?)\\\)|\$\$(?s:.{1,1200}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,1200}?(?<![\s\\])\$(?![\d$]))")
+ENVIRONMENT = r"(?:equation|align|alignat|flalign|gather|multline|aligned|alignedat|gathered|[pbBvV]?matrix|smallmatrix|array|d?cases|split)\*?"
+DELIMITERS = re.compile(r"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\begin\{(?P<env>" + ENVIRONMENT + r")\}(?s:.{1,4096}?)\\end\{(?P=env)\}|\\\[(?s:.{1,4096}?)\\\]|\\\((?s:.{1,4096}?)\\\)|\$\$(?s:.{1,4096}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,4096}?(?<![\s\\])\$(?![\d$]))")
 PLACEHOLDER = re.compile(r"\uE000([0-9]+)\uE001")
 
 
@@ -24,6 +25,8 @@ def markdown(source, live=False, columns=32):
         raw = match.group()
         if raw.lstrip().startswith("`") or len(formulas) >= 128:
             return raw
+        if raw.startswith(r"\begin{"):
+            raw = r"\[" + raw + r"\]"
         formulas.append(raw)
         return f"\uE000{len(formulas)-1}\uE001"
 
@@ -196,7 +199,7 @@ def _row(values, header, align, columns, partial, title=False):
 
 # Preserve the same math and code boundaries as the final Markdown pass.
 LIVE_TOKENS = re.compile(DELIMITERS.pattern +
-    r"|`[^`\n]*(?=\n|\Z)|(?P<pending>(?<!\\)(?:\\\Z|(?:\\\[|\\\(|\$\$)(?s:.{0,1200})\Z|(?<!\$)\$(?![\s\d$])[^$\n]{0,1200}\Z))")
+    r"|`[^`\n]*(?=\n|\Z)|(?P<pending>(?<!\\)(?:\\\Z|(?:\\begin\{" + ENVIRONMENT + r"\}|\\\[|\\\(|\$\$)(?s:.{0,4096})\Z|(?<!\$)\$(?![\s\d$])[^$\n]{0,4096}\Z))")
 
 
 class LiveMarkdown:

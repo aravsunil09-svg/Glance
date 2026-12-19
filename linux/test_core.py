@@ -24,6 +24,12 @@ class ReleaseFeatures(unittest.TestCase):
         self.assertIn(("**raw**", "code"), spans)
         self.assertEqual("".join(t for t, _ in spans), "Title\n•  text and code\n**raw**")
 
+    def test_math_environments(self):
+        bare = r"\begin{align*}x&=1\\y&=2\end{align*}"
+        self.assertEqual(list(features.markdown(bare[:-1], live=True)), [])
+        self.assertEqual(list(features.markdown(bare, live=True)), [(r"\[" + bare + r"\]", "display")])
+        self.assertEqual(list(features.markdown("`" + bare + "`")), [(bare, "code")])
+
     def test_math(self):
         text = "Let " + r"\(u=\pi\ln x\)" + "\n\\[\n" + r"\frac{x_1}{x_2}" + "\n\\]\n"
         spans = list(features.markdown(text + r"**$x_1$** $$a^2$$ `$x$` $5 and $10"))

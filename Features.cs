@@ -125,11 +125,12 @@ static class Markdown {
         @"(?<!\w)(?:(?<bold>\*\*[^*]*\*?|__[^_]*_?)|(?<strike>~~[^~]*~?))\z|"+
         Token.ToString()+@"|(?<code>`[^`]*)\z|(?<!\w)(?<italic>\*[^*\s][^*]*|_[^_\s][^_]*)\z");
     // Protect TeX before Markdown interprets * or _ inside a formula.
-    static readonly Regex Delimiters=new Regex(@"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\\[(?s:.{1,1200}?)\\\]|\\\((?s:.{1,1200}?)\\\)|\$\$(?s:.{1,1200}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,1200}?(?<![\s\\])\$(?![\d$]))");
+    const string EnvironmentName=@"(?:equation|align|alignat|flalign|gather|multline|aligned|alignedat|gathered|[pbBvV]?matrix|smallmatrix|array|d?cases|split)\*?";
+    static readonly Regex Delimiters=new Regex(@"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\begin\{(?<env>"+EnvironmentName+@")\}(?s:.{1,4096}?)\\end\{\k<env>\}|\\\[(?s:.{1,4096}?)\\\]|\\\((?s:.{1,4096}?)\\\)|\$\$(?s:.{1,4096}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,4096}?(?<![\s\\])\$(?![\d$]))");
     // During streaming an unclosed code span is still literal. Hold the tail
     // of an open formula (including a split opener) until it can be typeset.
     internal static readonly Regex LiveTokens=new Regex(Delimiters.ToString()+
-        @"|`[^`\n]*(?=\n|\z)|(?<pending>(?<!\\)(?:\\\z|(?:\\\[|\\\(|\$\$)(?s:.{0,1200})\z|(?<!\$)\$(?![\s\d$])[^$\n]{0,1200}\z))");
+        @"|`[^`\n]*(?=\n|\z)|(?<pending>(?<!\\)(?:\\\z|(?:\\begin\{"+EnvironmentName+@"\}|\\\[|\\\(|\$\$)(?s:.{0,4096})\z|(?<!\$)\$(?![\s\d$])[^$\n]{0,4096}\z))");
     static readonly Regex Placeholder=new Regex(@"\uE000([0-9]+)\uE001");
     public static void Parse(string source,Action<string,string> emit,bool live=false,int columns=32){
         var formulas=new List<string>();
@@ -137,6 +138,7 @@ static class Markdown {
             if(live && m.Groups["pending"].Success)return "";
             string v=m.Value;
             if(v.TrimStart().StartsWith("`") || formulas.Count>=128)return v;
+            if(v.StartsWith(@"\begin{"))v=@"\["+v+@"\]";
             formulas.Add(v);
             return "\uE000"+(formulas.Count-1)+"\uE001";
         });

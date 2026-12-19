@@ -12,6 +12,14 @@ import themes
 import equations
 import features
 
+for tex in (r"\begin{pmatrix}1&2\\3&4\end{pmatrix}", r"\ce{2H2 + O2 -> 2H2O}",
+            r"\begin{aligned}x&=a+b\\y&=c\end{aligned}", r"\braket{\psi|\phi}"):
+    bitmap = equations._mathjax(tex, True, "#FAFAFA", 280)
+    assert bitmap and 10 < bitmap.get_width() <= 280 and bitmap.get_height() > 12, tex
+    assert max(bitmap.get_pixels()[3::4]) > 0
+assert equations._mathjax(r"\includegraphics{file}", True, "#FAFAFA", 280) is None
+print("GTK MathJax matrix, chemistry, alignment and braket passed")
+
 for expr in (r"\[I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx\]",
              r"\(x=1\Rightarrow u=0\)", r"$$-\cos(37\pi)+\cos(0)=1+1=\boxed{2}$$"):
     (raw, style), = features.markdown(expr)

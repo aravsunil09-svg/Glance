@@ -1,0 +1,1 @@
+{"name":"glance-math","private":true,"dependencies":{"mathjax-full":"3.2.2","esbuild":"0.25.12"}}

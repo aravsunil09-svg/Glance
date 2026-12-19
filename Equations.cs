@@ -25,6 +25,8 @@ internal static class Equations {
 
     // Draw into a bounded, theme-colored bitmap at twice the target resolution.
     internal static Bitmap Typeset(string latex,bool display,float em,int width,Color ink,Color paper){
+        var rendered=MathEngine.Render(latex,display,em,width,ink,paper);
+        if(rendered!=null)return rendered;
         if(latex.Length>1200 || width<32 || Regex.IsMatch(latex,@"\\(?:input|include|href|url|def|newcommand|color|rule|hspace|vspace)"))
             throw new FormatException();
         int depth=0;
