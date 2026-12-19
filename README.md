@@ -4,9 +4,9 @@ Select part of your screen, review the crop, and ask a vision model about it. **
 
 The default Twilight overlay is slightly translucent on Windows and on Linux with a compositor. The selection and screenshot preview stay fully opaque at every theme opacity. Drag the title to move it. Press Esc to close it.
 
-## Glance 1.3.8
+## Glance 1.3.9
 
-[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.3.8). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, capture shortcut and themes carry over. Assign global action keys explicitly after upgrading.
+[Download for Windows and Linux](https://github.com/aravsunil09-svg/Glance/releases/tag/v1.3.9). Quit any earlier tray instance before upgrading. New users get a setup guide. Existing connections, capture shortcut and themes carry over. Assign global action keys explicitly after upgrading.
 
 - **Capture and send.** In Windows Settings → Action shortcuts, click Not bound beside Explain, press Ctrl+Alt+Space and save. Close Settings. From another app, press those keys and drag over the region. Releasing the mouse sends that crop with the current prompt for the bound slot and opens the reply sidebar. Escape cancels before sending. The regular capture key still opens the four choices. Backspace while recording clears a global binding. Retake and Copy answer remain in-window shortcuts. The four action keys start unassigned, including for upgrades from 1.3.0.
 - **Linux action shortcuts.** In Settings → Action shortcuts, copy a command and bind it with your desktop keyboard settings. For example, bind Ctrl+Alt+Space to **glance --action 1**. Slots 1–4 follow your custom actions in order. The app displays an absolute command for portable installs. Use the desktop keyring for hosted provider keys to avoid entering them each time. On Wayland the system screenshot portal may require approval before the crop selector appears.
@@ -16,6 +16,7 @@ The default Twilight overlay is slightly translucent on Windows and on Linux wit
 - **Updates.** Open Settings → Updates to check manually or enable automatic updates (off by default). Glance checks the latest stable GitHub release once a day while running. Only update requests go to GitHub, with no chat or provider data. Downloads are checked against the release asset SHA-256 digest. Windows replaces the executable in a writable folder and automatically restarts Glance in the tray. Active captures, replies and unsaved settings delay the restart until you finish. When upgrading from 1.3.1 or earlier, quit and relaunch once to activate the new updater. Linux downloads the matching package under the Glance configuration directory in updates/ and offers to open the system installer or archive. Confirm installation or extract the portable archive, then restart. Downloads are unsigned and depend on trust in the GitHub repository.
 - **Customize the four buttons.** Open Settings → Quick actions, choose one of the four buttons, type a short label and a prompt, then pick one of 12 icons. The button preview updates as you edit. Prompts can span multiple lines. Choose **Save actions** to apply all four buttons. For example, try “Checklist” with “Turn the visible instructions into a checklist.” Reset all restores the defaults when saved. Labels, prompts and icon choices live in actions.json alongside your settings in plain text. Keep secrets out of prompts.
 - **Read replies as they arrive.** After you send, the reply panel opens as a small square along the right edge of the current display. It holds that size while waiting for the first answer, then grows downward with the text and scrolls when it reaches the work area. Some Wayland compositors choose the initial position themselves. Codex and streaming chat-completions endpoints display incremental text. Providers that respond with ordinary JSON display the full answer at once.
+- **Auto-close.** The overlay closes three seconds after a successful answer. Hover over the sidebar, select answer text or type a follow-up to keep it open. The delay restarts when you stop. In Settings, click **Auto-close** to cycle through 2, 3, 5, 10, 15 or 30 seconds and Off, then choose **Save**. Errors and reopened history stay open.
 - **Ask a follow-up.** Type below the reply and press Enter. Each turn resends the selected crop and up to six previous question/answer pairs to the same connection. Copy takes the latest answer. Retake or close ends the active session. Saved chats remain in History.
 - **Launch at sign-in.** Turn this on in Settings and save. The default is off. Windows registers the current executable for your user. Linux creates an XDG autostart entry for the tray icon, which needs a desktop with legacy tray support. The desktop shortcut works independently. Neither platform captures at sign-in. Disable the option before moving or removing the app.
 
@@ -65,7 +66,7 @@ Glance uses GTK 3 and Python 3.9+. The capture window runs on demand and exits w
 
 From the directory containing the package, run:
 
-    sudo apt install ./glance-overlay_1.3.8_all.deb
+    sudo apt install ./glance-overlay_1.3.9_all.deb
 
 Launch **Glance** from the application menu. To use the same shortcut as Windows, choose **Capture shortcut** in Glance connection settings to open your desktop's keyboard panel on GNOME, KDE, Xfce, Cinnamon or MATE. On other desktops, open the keyboard panel manually. Then add a custom shortcut with command **glance**, and assign Ctrl + Shift + Space. If your desktop already uses the combination, choose another. Run **glance --settings** to edit the connection before capture. To uninstall, run **sudo apt remove glance-overlay**.
 

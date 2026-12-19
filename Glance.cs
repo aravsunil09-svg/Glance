@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.8.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.9.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -294,8 +294,17 @@ class Glance : Form {
             using(var lifetime=new CancellationTokenSource()){
             c.FormClosing+=(s,e)=>lifetime.Cancel();
             var check=c.ActionButton("Check model",295,487,161,false);
-            c.ActionButton("Action shortcuts",24,539,211,false).Click+=(s,e)=>Bindings.Edit(c,CaptureKey.Load(),actionKeys,Handle);
-            var updates=c.ActionButton("Updates",245,539,211,false);
+            c.ActionButton("Action shortcuts",24,539,159,false).Click+=(s,e)=>Bindings.Edit(c,CaptureKey.Load(),actionKeys,Handle);
+            var updates=c.ActionButton("Updates",192,539,102,false);
+            int delay=ReplyDismissal.Load();
+            var closeDelay=c.ActionButton("",303,539,153,false);
+            Action showDelay=()=>closeDelay.Text="Auto-close   "+(delay==0?"Off":delay+"s");
+            showDelay();
+            closeDelay.Click+=(s,e)=>{
+                var options=ReplyDismissal.Options;
+                delay=options[(Array.IndexOf(options,delay)+1)%options.Length];
+                showDelay();
+            };
             var chats=c.ActionButton("Chat history",24,487,432,false);
             Action<int> select=i=>{
                 check.Visible=i==5;
@@ -347,7 +356,7 @@ class Glance : Form {
             bool fromTray=active==null;
             int initialProvider=selected;
             string initialUrl=url.Text,initialModel=model.Text,initialKey=key.Text;
-            updates.Click+=(s,e)=>Updates.Settings(c,()=>fromTray && save.Enabled && startup==enabled &&
+            updates.Click+=(s,e)=>Updates.Settings(c,()=>fromTray && save.Enabled && startup==enabled && delay==ReplyDismissal.Load() &&
                 selected==initialProvider && url.Text==initialUrl && model.Text==initialModel && key.Text==initialKey);
             var boot=c.ActionButton("",201,435,255,false);
             Action showBoot=()=>boot.Text="Launch at sign-in   /   "+(startup?"On":"Off");
@@ -372,6 +381,7 @@ class Glance : Form {
                         }
                         enabled=startup;
                     }
+                    ReplyDismissal.Save(delay);
                     p.Save();provider=p;c.Close();
                 }
                 catch(ArgumentException ex){MessageBox.Show(c,ex.Message);}
@@ -456,6 +466,7 @@ class Glance : Form {
             var answer=c.Add(new RichTextBox {Multiline=true,ReadOnly=true,DetectUrls=false,BorderStyle=BorderStyle.None,
                 WordWrap=true,ScrollBars=RichTextBoxScrollBars.Vertical,Font=new Font("Segoe UI",c.Px(16),GraphicsUnit.Pixel)},24,121,432,246);
             answer.Visible=false;
+            using(var dismissal=new ReplyDismissal(c,prompt,answer))
             using(var panel=new ReplyPanel(c,answer,prompt,send,copy,retake,target)){
             var actions=LoadActions();
             var history=new System.Collections.Generic.List<string[]>(record.Turns);
@@ -467,6 +478,7 @@ class Glance : Form {
                 if(pending)return;
                 if(provider==null){EditConnection();c.RefreshTheme();refresh();if(provider==null)return;}
                 if(String.IsNullOrWhiteSpace(question)){prompt.Focus();return;}
+                dismissal.Cancel();
                 pending=true;
                 send.Enabled=settings.Enabled=retake.Enabled=prompt.Enabled=false;
                 foreach(var shortcut in shortcuts)shortcut.Enabled=false;
@@ -505,8 +517,9 @@ class Glance : Form {
                     prompt.Clear();copy.Text="Copy answer";copy.Visible=true;
                     if(!incognito && preferences.Enabled){
                         try{Archive.Save(record,provider,bytes,false);}
-                        catch(Exception){panel.Status("Not saved");}
+                        catch(Exception){panel.Status("Not saved");return;}
                     }
+                    dismissal.Arm(ReplyDismissal.Load());
                 } catch(Exception ex){
                     if(!c.IsDisposed && !cancel.IsCancellationRequested){
                         string error=ex is OperationCanceledException?"Request timed out.":ex is InvalidOperationException?ex.Message:"Request failed. Check your connection.";

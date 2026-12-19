@@ -696,6 +696,7 @@ class Glance:
                 if startup.get_active() != core.startup():
                     core.startup(startup.get_active())
                 core.save(*values)
+                core.CONFIG.with_name('auto-close.txt').write_text(str(delay))
             except (ValueError, OSError) as exc:
                 note.set_text(str(exc))
                 return
@@ -731,6 +732,18 @@ class Glance:
         tools = add(box, row())
         button(tools, "Action shortcuts", lambda: self.action_shortcuts(rebind))
         button(tools, "Updates", lambda: updates.settings(self.window))
+        delay = core.close_delay()
+
+        def delay_label():
+            return "Auto-close  " + (f"{delay}s" if delay else "Off")
+
+        def cycle_delay():
+            nonlocal delay
+            options = core.CLOSE_DELAYS
+            delay = options[(options.index(delay)+1) % len(options)]
+            close_delay.set_label(delay_label())
+
+        close_delay = button(tools, delay_label(), cycle_delay)
         footer = add(box, row())
         button(footer, "Capture shortcut", rebind)
         button(footer, "Themes", self.edit_themes)
@@ -1153,10 +1166,53 @@ class Glance:
         copy_button = button(actions, "Copy", copy)
         done = button(actions, "Done", self.window.destroy, True)
 
+        close_source = None
+        deadline = 0
+
+        def cancel_close(*_):
+            nonlocal close_source
+            if close_source is not None:
+                GLib.source_remove(close_source)
+                close_source = None
+
+        def arm_close():
+            nonlocal close_source, deadline
+            cancel_close()
+            delay = core.close_delay()
+            if not delay:
+                return
+            deadline = GLib.get_monotonic_time() + delay * 1000000
+
+            def check():
+                nonlocal close_source, deadline
+                if self.pending or not self.window.get_visible() or self.window.get_child() != box:
+                    close_source = None
+                    return False
+                now = GLib.get_monotonic_time()
+                pointer = self.window.get_display().get_default_seat().get_pointer()
+                hovered = False
+                if pointer:
+                    _, x, y, _ = self.window.get_window().get_device_position(pointer)
+                    w, h = self.window.get_size()
+                    hovered = 0 <= x < w and 0 <= y < h
+                if hovered or prompt.get_text() or buf.get_has_selection():
+                    deadline = now + delay * 1000000
+                if now < deadline:
+                    return True
+                close_source = None
+                self.window.destroy()
+                return False
+
+            close_source = GLib.timeout_add(100, check)
+
+        box.connect("destroy", cancel_close)
+        retake.connect("clicked", cancel_close)
+
         def send(value=None):
             question = value or prompt.get_text().strip()
             if self.pending or not question:
                 return
+            cancel_close()
             if not self.key and self.connection[0] in core.HOSTED:
                 if not reopened:
                     status.set_text("Enter your API key in Connection.")
@@ -1251,6 +1307,10 @@ class Glance:
                         archive.save(record, self.connection, png)
                     except (ValueError, OSError):
                         status.set_text("Not saved · check keyring")
+                    else:
+                        arm_close()
+                else:
+                    arm_close()
                 copy_button.set_label("Copy")
                 copy_button.show()
                 done.show()

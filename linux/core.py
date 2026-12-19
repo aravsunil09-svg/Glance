@@ -55,6 +55,19 @@ def validate(name, url, model):
     return u.netloc
 
 
+CLOSE_DELAYS = (0, 2, 3, 5, 10, 15, 30)
+
+
+def close_delay():
+    try:
+        value = int(CONFIG.with_name("auto-close.txt").read_text())
+        if value in CLOSE_DELAYS:
+            return value
+    except (OSError, ValueError):
+        pass
+    return 3
+
+
 def save(name, url, model):
     validate(name, url, model)
     CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -347,7 +360,7 @@ def stream_plan(process, prompt, png, update):
         process.stdin.flush()
 
     send(id=1, method="initialize", params={"clientInfo": {
-        "name": "glance", "title": "Glance", "version": "1.3.8"}})
+        "name": "glance", "title": "Glance", "version": "1.3.9"}})
     chunks = []
     for line in process.stdout:
         event = json.loads(line)

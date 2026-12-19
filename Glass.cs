@@ -513,6 +513,48 @@ class Card : Form {
 
 // Measure wrapped text independently from the viewport. Resize at most once
 // per tick even if the provider has already delivered several fragments.
+sealed class ReplyDismissal : IDisposable {
+    internal static readonly int[] Options={0,2,3,5,10,15,30};
+    static string FileName {get{return Path.Combine(Path.GetDirectoryName(Provider.FileName),"auto-close.txt");}}
+    internal static int Load(){
+        try{
+            int value;
+            if(int.TryParse(File.ReadAllText(FileName),out value) && Array.IndexOf(Options,value)>=0)return value;
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return 3;
+    }
+    internal static void Save(int seconds){
+        Directory.CreateDirectory(Path.GetDirectoryName(FileName));
+        File.WriteAllText(FileName,seconds.ToString());
+    }
+
+    readonly Timer timer=new Timer{Interval=100};
+    readonly System.Diagnostics.Stopwatch idle=new System.Diagnostics.Stopwatch();
+    int seconds;
+    internal ReplyDismissal(Form overlay,TextBox prompt,RichTextBox answer){
+        timer.Tick+=(s,e)=>{
+            if(!overlay.Visible){timer.Stop();return;}
+            if(overlay.Bounds.Contains(Cursor.Position) || prompt.TextLength>0 || answer.SelectionLength>0){
+                idle.Restart();
+                return;
+            }
+            if(idle.Elapsed.TotalSeconds>=seconds){
+                timer.Stop();
+                overlay.Close();
+            }
+        };
+    }
+    internal void Arm(int delay){
+        timer.Stop();
+        if(delay<=0)return;
+        seconds=delay;
+        idle.Restart();
+        timer.Start();
+    }
+    internal void Cancel(){timer.Stop();}
+    public void Dispose(){timer.Dispose();}
+}
+
 sealed class ReplyPanel : IDisposable {
     readonly Card card;
     readonly RichTextBox text;

@@ -417,6 +417,31 @@ class Tests {
         using(var form=new Form()){
             string folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString());
             Provider.FileName=Path.Combine(folder,"connection.dat");
+            Check(ReplyDismissal.Load()==3,"auto-close defaults to three seconds");
+            ReplyDismissal.Save(0);
+            Check(ReplyDismissal.Load()==0,"auto-close Off persists");
+            File.Delete(Path.Combine(folder,"auto-close.txt"));
+            using(var overlay=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-20000,-20000)})
+            using(var input=new TextBox())
+            using(var reply=new RichTextBox())
+            using(var dismissal=new ReplyDismissal(overlay,input,reply)){
+                overlay.Show();
+                Action<int> wait=ms=>{
+                    var clock=System.Diagnostics.Stopwatch.StartNew();
+                    while(clock.ElapsedMilliseconds<ms){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                };
+                input.Text="draft";
+                dismissal.Arm(1);
+                wait(1250);
+                Check(overlay.Visible,"auto-close protects follow-up drafts");
+                input.Clear();
+                dismissal.Cancel();
+                wait(1250);
+                Check(overlay.Visible,"auto-close cancelled for next request");
+                dismissal.Arm(1);
+                wait(1400);
+                Check(!overlay.Visible,"auto-close dismisses idle overlay");
+            }
             var chosen=new CaptureKey();
             var blocker=new CaptureKey();
             using(var other=new Form()){

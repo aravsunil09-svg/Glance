@@ -39,6 +39,9 @@ def click(name):
 
 with tempfile.TemporaryDirectory() as directory:
     core.CONFIG = Path(directory) / "settings"
+    assert core.close_delay() == 3
+    core.CONFIG.with_name("auto-close.txt").write_text("0")
+    assert core.close_delay() == 0
     app = Glance()
     click('Set up Glance')
     assert "Sign in with ChatGPT" in [b.get_label() for b in buttons(app.window) if b.get_visible()]
@@ -236,6 +239,7 @@ with tempfile.TemporaryDirectory() as directory:
         app.history_dialog(inspect=resume)
         prompt = next(w for box in app.window.get_child().get_children() if isinstance(box, Gtk.Box)
                       for w in box.get_children() if isinstance(w, Gtk.Entry))
+        core.CONFIG.with_name("auto-close.txt").write_text("2")
         prompt.set_text("Follow up")
         with patch("core.ask", return_value="Second reply") as ask:
             click("Send")
@@ -248,3 +252,16 @@ with tempfile.TemporaryDirectory() as directory:
         archive.clear()
         assert not archive.entries()[0]
         print("GTK history search, resume, text-only follow-up and clear passed")
+        prompt.set_text("draft")
+        deadline = time.monotonic() + 2.3
+        while time.monotonic() < deadline:
+            Gtk.main_iteration_do(False)
+            time.sleep(.01)
+        assert app.window.get_visible()
+        prompt.set_text("")
+        deadline = time.monotonic() + 3
+        while app.window.get_visible() and time.monotonic() < deadline:
+            Gtk.main_iteration_do(False)
+            time.sleep(.01)
+        assert not app.window.get_visible()
+        print("GTK auto-close protects drafts and dismisses idle overlay")
