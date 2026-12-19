@@ -18,7 +18,7 @@ for expr in (r"\[I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx\]",
     formula = equations.render(raw, style == "display", "#FAFAFA", 290)
     assert 20 < formula.get_width() <= 290 and formula.get_height() > 10
 print("GTK equation rendering passed")
-from glance import bindings, Glance, Gtk, GdkPixbuf, CSS, opaque_image, draw_selection
+from glance import bindings, Glance, Gtk, GLib, GdkPixbuf, CSS, opaque_image, draw_selection
 
 style = Gtk.CssProvider()
 style.load_from_data(CSS)
@@ -259,9 +259,9 @@ with tempfile.TemporaryDirectory() as directory:
             time.sleep(.01)
         assert app.window.get_visible()
         prompt.set_text("")
-        deadline = time.monotonic() + 3
-        while app.window.get_visible() and time.monotonic() < deadline:
-            Gtk.main_iteration_do(False)
-            time.sleep(.01)
+        # The real window's destroy handler exits the GTK main loop.
+        watchdog = GLib.timeout_add(3500, Gtk.main_quit)
+        Gtk.main()
         assert not app.window.get_visible()
+        GLib.source_remove(watchdog)
         print("GTK auto-close protects drafts and dismisses idle overlay")
