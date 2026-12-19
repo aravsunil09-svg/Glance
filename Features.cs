@@ -131,7 +131,7 @@ static class Markdown {
     internal static readonly Regex LiveTokens=new Regex(Delimiters.ToString()+
         @"|`[^`\n]*(?=\n|\z)|(?<pending>(?<!\\)(?:\\\z|(?:\\\[|\\\(|\$\$)(?s:.{0,1200})\z|(?<!\$)\$(?![\s\d$])[^$\n]{0,1200}\z))");
     static readonly Regex Placeholder=new Regex(@"\uE000([0-9]+)\uE001");
-    public static void Parse(string source,Action<string,string> emit,bool live=false){
+    public static void Parse(string source,Action<string,string> emit,bool live=false,int columns=32){
         var formulas=new List<string>();
         string masked=(live?LiveTokens:Delimiters).Replace(source.Replace("\r","").Replace('\uE000','\uFFFD'),m=>{
             if(live && m.Groups["pending"].Success)return "";
@@ -145,51 +145,176 @@ static class Markdown {
             foreach(Match m in Placeholder.Matches(s)){
                 if(m.Index>pos)emit(s.Substring(pos,m.Index-pos),kind);
                 string v=formulas[int.Parse(m.Groups[1].Value)];
-                emit(v,v.StartsWith(@"\[") || v.StartsWith("$$")?"display":"math");
+                emit(v,kind.StartsWith("cell:")?kind:v.StartsWith(@"\[") || v.StartsWith("$$")?"display":"math");
                 pos=m.Index+m.Length;
             }
             if(pos<s.Length)emit(s.Substring(pos),kind);
-        },live);
+        },live,columns);
     }
-    static void ParseText(string source,Action<string,string> emit,bool live){
+    static void ParseText(string source,Action<string,string> emit,bool live,int columns){
+        string[] header=null,align=null;
         bool fenced=false,first=true;
         var lines=source.Split('\n');
         for(int i=0;i<lines.Length;i++){
             string line=lines[i];
             bool partial=live && i==lines.Length-1;
-            if(line.TrimStart().StartsWith("```")){fenced=!fenced;continue;}
+            if(line.TrimStart().StartsWith("```")){header=null;fenced=!fenced;continue;}
             if(!first)emit("\n","plain");
             first=false;
             if(fenced){emit(line,"code");continue;}
+            if(header!=null){
+                var values=Cells(line);
+                if(values!=null || (partial && line.Trim().Length>0)){
+                    if(values==null && line.Trim()=="|")continue;
+                    Row(values??new[]{line.Trim()},header,align,columns,partial,false,emit);
+                    continue;
+                }
+                header=null;
+            }
+            if(line.Contains("|") && i+1<lines.Length && lines[i+1].Contains("-")){
+                var marks=Cells(lines[i+1]);
+                var labels=Cells(line);
+                if(labels!=null && marks!=null && labels.Length<=64 && labels.Length==marks.Length && marks.All(m=>Regex.IsMatch(m,@"^:?-+:?$"))){
+                    header=labels;
+                    align=marks.Select(m=>m.EndsWith(":")?(m.StartsWith(":")?"center":"right"):"left").ToArray();
+                    Row(header,header,align,columns,false,true,emit);
+                    i++;
+                    continue;
+                }
+            }
             var heading=Regex.Match(line,@"^#{1,6} +");
             string style="plain";
             if(heading.Success){style="heading";line=line.Substring(heading.Length);}
             else if(line.StartsWith("> ")){style="quote";line="│  "+line.Substring(2);}
             else line=Regex.Replace(line,@"^(\s*)[-*+] +","$1•  ");
-            int pos=0;
-            foreach(Match match in (partial?LiveInline:Token).Matches(line)){
-                if(match.Index>pos)emit(line.Substring(pos,match.Index-pos),style);
-                string v=match.Value;
-                if(partial && (match.Groups["bold"].Success || match.Groups["strike"].Success ||
-                                  match.Groups["code"].Success || match.Groups["italic"].Success)){
-                    bool pair=match.Groups["bold"].Success || match.Groups["strike"].Success;
-                    string value=v.Substring(pair?2:1);
-                    if(pair)value=value.TrimEnd(v[0]);
-                    if(value.Length>0)emit(value,match.Groups["bold"].Success?"bold":match.Groups["strike"].Success?
-                        "strike":match.Groups["code"].Success?"code":"italic");
-                    pos=match.Index+match.Length;
-                    continue;
-                }
-                int n=v[0]!='`' && v[0]==v[1]?2:1;
-                emit(v.Substring(n,v.Length-2*n),v[0]=='`'?"code":v[0]=='~'?"strike":n==2?"bold":"italic");
-                pos=match.Index+match.Length;
-            }
-            if(pos<line.Length)emit(line.Substring(pos),style);
+            Inline(line,style,partial,emit);
         }
+    }
+    static void Inline(string line,string style,bool partial,Action<string,string> emit){
+        int pos=0;
+        foreach(Match match in (partial?LiveInline:Token).Matches(line)){
+            if(match.Index>pos)emit(line.Substring(pos,match.Index-pos),style);
+            string v=match.Value;
+            if(partial && (match.Groups["bold"].Success || match.Groups["strike"].Success ||
+                              match.Groups["code"].Success || match.Groups["italic"].Success)){
+                bool pair=match.Groups["bold"].Success || match.Groups["strike"].Success;
+                string value=v.Substring(pair?2:1);
+                if(pair)value=value.TrimEnd(v[0]);
+                if(value.Length>0)emit(value,match.Groups["bold"].Success?"bold":match.Groups["strike"].Success?
+                    "strike":match.Groups["code"].Success?"code":"italic");
+                pos=match.Index+match.Length;
+                continue;
+            }
+            int n=v[0]!='`' && v[0]==v[1]?2:1;
+            emit(v.Substring(n,v.Length-2*n),v[0]=='`'?"code":v[0]=='~'?"strike":n==2?"bold":"italic");
+            pos=match.Index+match.Length;
+        }
+        if(pos<line.Length)emit(line.Substring(pos),style);
+    }
+
+    static string[] Cells(string line){
+        if(!line.Contains("|"))return null;
+        var cells=new List<string>();
+        var value=new System.Text.StringBuilder();
+        foreach(Match token in Regex.Matches(line.Trim(),@"\\.|\x60[^\x60]*\x60|[^\\|\x60]+|.")){
+            if(token.Value=="|"){cells.Add(value.ToString());value.Clear();}
+            else value.Append(token.Value.Replace(@"\|","|"));
+        }
+        if(cells.Count==0)return null;
+        if(value.Length>0)cells.Add(value.ToString());
+        if(cells[0]=="")cells.RemoveAt(0);
+        return cells.Count==0?null:cells.Select(s=>s.Trim()).ToArray();
+    }
+
+    // Parse styles before wrapping so a line break never exposes markup.
+    static List<List<Run>> Cell(string value,int width,string align,bool title,bool partial){
+        var lines=new List<List<Run>>();
+        var text=new System.Text.StringBuilder();
+        var styles=new List<string>();
+        Action flush=()=>{
+            string raw=text.ToString();
+            int pos=0;
+            while(pos<raw.Length){
+                while(pos<raw.Length && raw[pos]==' ')pos++;
+                if(pos==raw.Length)break;
+                int end=Math.Min(pos+width,raw.Length);
+                if(end<raw.Length && raw[end]!=' '){
+                    int space=raw.LastIndexOf(' ',end-1,end-pos);
+                    if(space>pos)end=space;
+                    else if(char.IsHighSurrogate(raw[end-1]))end--;
+                }
+                int gap=width-(end-pos);
+                int left=align=="right"?gap:align=="center"?gap/2:0;
+                var row=new List<Run>();
+                if(left>0)row.Add(new Run(new string(' ',left),"grid"));
+                while(pos<end){
+                    int begin=pos++;
+                    while(pos<end && styles[pos]==styles[begin])pos++;
+                    row.Add(new Run(raw.Substring(begin,pos-begin),"grid-"+styles[begin]));
+                }
+                if(gap>left)row.Add(new Run(new string(' ',gap-left),"grid"));
+                lines.Add(row);
+            }
+            text.Clear();styles.Clear();
+        };
+        Inline(value.Replace('\t',' '),title?"header":"plain",partial,(v,k)=>{
+            int pos=0;
+            foreach(Match m in Placeholder.Matches(v)){
+                text.Append(v,pos,m.Index-pos);
+                styles.AddRange(Enumerable.Repeat(k,m.Index-pos));
+                flush();
+                lines.Add(new List<Run>{new Run(m.Value,"cell:"+width+":"+align)});
+                pos=m.Index+m.Length;
+            }
+            text.Append(v.Substring(pos));
+            styles.AddRange(Enumerable.Repeat(k,v.Length-pos));
+        });
+        flush();
+        return lines;
+    }
+
+    static void Row(string[] values,string[] header,string[] align,int columns,bool partial,bool title,Action<string,string> emit){
+        int count=header.Length,width=(columns-3*(count-1))/count;
+        if(width<5){
+            if(title){
+                Inline(string.Join(" · ",header),"bold",false,emit);
+                emit("\n","plain");
+            }else for(int i=0;i<Math.Min(count,values.Length);i++){
+                Inline(header[i]+": ","bold",false,emit);
+                Inline(values[i],"plain",partial && i==values.Length-1,emit);
+                emit("\n","plain");
+            }
+            emit(new string('─',columns),"grid");
+            return;
+        }
+        var cells=align.Select((a,i)=>Cell(i<values.Length?values[i]:"",width,a,title,partial && i==values.Length-1)).ToList();
+        int height=Math.Max(1,cells.Max(c=>c.Count));
+        for(int j=0;j<height;j++){
+            if(j>0)emit("\n","plain");
+            for(int i=0;i<count;i++){
+                if(i>0)emit(" │ ","grid");
+                if(j>=cells[i].Count)emit(new string(' ',width),"grid");
+                else foreach(var run in cells[i][j])emit(run.Text,run.Style);
+            }
+        }
+        if(title){
+            emit("\n","plain");
+            emit(string.Join("─┼─",Enumerable.Repeat(new string('─',width),count)),"grid");
+        }
+    }
+
+    static int Unit(RichTextBox box){
+        using(var font=new Font("Consolas",box.Font.SizeInPoints*.9f))
+            using(var g=box.CreateGraphics())
+                return Math.Max(1,(int)Math.Ceiling(g.MeasureString("0000000000",font,PointF.Empty,StringFormat.GenericTypographic).Width/10));
+    }
+    internal static int Columns(RichTextBox box){
+        // Reserve the scrollbar even before the first overflow.
+        return Math.Max(10,(box.Width-SystemInformation.VerticalScrollBarWidth-12)/Unit(box));
     }
     public static void Render(RichTextBox box,int start,string source){
         var spans=new List<Run>();
-        Parse(source,(v,k)=>spans.Add(new Run(v,k)));
+        Parse(source,(v,k)=>spans.Add(new Run(v,k)),false,Columns(box));
         Write(box,start,spans,0,0);
     }
     internal sealed class Run {
@@ -204,13 +329,28 @@ static class Markdown {
         using(var heading=new Font(box.Font.FontFamily,box.Font.SizeInPoints*1.22f,FontStyle.Bold))
         using(var italic=new Font(box.Font,FontStyle.Italic))
         using(var strike=new Font(box.Font,FontStyle.Strikeout))
+        using(var grid=new Font("Consolas",box.Font.SizeInPoints*.9f))
+        using(var gridBold=new Font(grid,FontStyle.Bold))
+        using(var gridItalic=new Font(grid,FontStyle.Italic))
+        using(var gridStrike=new Font(grid,FontStyle.Strikeout))
         using(var mono=new Font("Consolas",box.Font.SizeInPoints)){
             for(int i=first;i<spans.Count;i++){
                 Run span=spans[i];
                 string v=span.Text.Substring(i==first?skip:0),kind=span.Style;
-                if(kind=="math" || kind=="display"){
+                if(kind.StartsWith("grid")){
+                    box.SelectionFont=kind=="grid-bold" || kind=="grid-header"?gridBold:
+                        kind=="grid-italic"?gridItalic:kind=="grid-strike"?gridStrike:grid;
+                    box.SelectionColor=kind=="grid" || kind=="grid-header" || kind=="grid-code"?
+                        Palette.Visible(Card.Sky,Card.Surface):Palette.TextOn(Card.Surface);
+                    box.SelectedText=v;
+                    span.End=box.SelectionStart;
+                    continue;
+                }
+                bool cell=kind.StartsWith("cell:");
+                if(cell || kind=="math" || kind=="display"){
                     int n=v.StartsWith("$") && !v.StartsWith("$$")?1:2;
-                    if(Equations.Insert(box,v.Substring(n,v.Length-2*n),kind=="display")){
+                    if(Equations.Insert(box,v.Substring(n,v.Length-2*n),v.StartsWith("$$") || v.StartsWith(@"\["),
+                        cell?int.Parse(kind.Split(':')[1])*Unit(box):0,cell?kind.Split(':')[2]:"left")){
                         span.End=box.SelectionStart;
                         continue;
                     }
@@ -242,13 +382,13 @@ sealed class LiveMarkdown {
     }
     internal void Update(RichTextBox box,string value,bool live){
         var next=new List<Markdown.Run>();
-        Markdown.Parse(value,(v,k)=>next.Add(new Markdown.Run(v,k)),live);
+        Markdown.Parse(value,(v,k)=>next.Add(new Markdown.Run(v,k)),live,Markdown.Columns(box));
         int i=0,skip=0,offset=start;
         while(i<previous.Count && i<next.Count){
             var a=previous[i];var b=next[i];
             if(a.Style!=b.Style)break;
             if(a.Text!=b.Text){
-                if(a.Style!="math" && a.Style!="display" && b.Text.StartsWith(a.Text,StringComparison.Ordinal)){
+                if(!a.Style.StartsWith("cell:") && a.Style!="math" && a.Style!="display" && b.Text.StartsWith(a.Text,StringComparison.Ordinal)){
                     skip=a.Text.Length;
                     offset=a.End;
                 }

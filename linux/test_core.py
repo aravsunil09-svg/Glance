@@ -67,6 +67,41 @@ class ReleaseFeatures(unittest.TestCase):
             self.assertEqual(output, expected)
             self.assertEqual(len(images), 5)
 
+    def test_streamed_table(self):
+        source = ("Item | Price | Qty\n:--- | :---: | ---:\n**Blue** | 4 | 2\n"
+                  r"a\|b | `x|y` | $x^2$" + "\nlong text here | 5 | 6\n\nAfter")
+        output = []
+
+        def insert(text, style):
+            output.extend(text)
+            return len(output)
+
+        def truncate(offset):
+            del output[offset:]
+
+        live = features.LiveMarkdown(0)
+        for char in source:
+            live.update(char, truncate, insert)
+        rows = "".join(output).splitlines()
+        self.assertEqual(rows[2], "Blue     │    4     │        2")
+        self.assertIn("a|b", rows[3])
+        self.assertIn("x|y", rows[3])
+        self.assertEqual(rows[4].index("│"), rows[5].index("│"))
+        self.assertEqual(rows[-1], "After")
+        self.assertIn(("$x^2$", "cell:8:right"), live.previous)
+        self.assertIn(("Blue", "grid-bold"), live.previous)
+        live.update(source, truncate, insert, final=True)
+        self.assertEqual("".join(output).splitlines(), rows)
+        self.assertEqual(live.previous, list(features.markdown(source)))
+        narrow = "".join(t for t, k in features.markdown(source, columns=14))
+        self.assertIn("Item: Blue\nPrice: 4\nQty: 2", narrow)
+
+    def test_table_boundaries(self):
+        for text in ("A | B\n--- | text", "A | B\n--- | --- | ---", "cmd | grep"):
+            self.assertEqual("".join(t for t, k in features.markdown(text)), text)
+        raw = "| A | B |\n|---|---|\n| a | b |"
+        self.assertEqual("".join(t for t, k in features.markdown("```\n"+raw+"\n```")), raw)
+
     def test_partial_markup(self):
         for raw, text, style in [("**hel", "hel", "bold"), ("_em", "em", "italic"),
                                  ("~~old", "old", "strike"), ("`abc", "abc", "code"),

@@ -1025,11 +1025,36 @@ class Glance:
                 "italic": buf.create_tag("italic", style=Pango.Style.ITALIC),
                 "strike": buf.create_tag("strike", strikethrough=True)}
 
+        grid_font = Pango.FontDescription.from_string("Monospace 14px")
+        measure = view.create_pango_layout("0")
+        measure.set_font_description(grid_font)
+        unit = max(1, measure.get_pixel_size()[0])
+        for name in ("grid", "grid-plain", "grid-header", "grid-bold", "grid-italic", "grid-strike", "grid-code"):
+            tags[name] = buf.create_tag(name, font_desc=grid_font,
+                                        weight=700 if name in ("grid-header", "grid-bold") else 400,
+                                        style=Pango.Style.ITALIC if name == "grid-italic" else Pango.Style.NORMAL,
+                                        strikethrough=name == "grid-strike",
+                                        foreground=accent if name in ("grid", "grid-header", "grid-code")
+                                        else themes.text_on(self.theme["Colors"][1]))
+
+        def columns():
+            return max(10, (dock[0] - 100) // unit)
+
         def insert(segment, style):
-            if style in ("display", "math"):
+            cell = style.startswith("cell:")
+            if cell or style in ("display", "math"):
                 try:
                     ink = themes.text_on(self.theme["Colors"][1])
-                    formula = equations.render(segment, style == "display", ink, dock[0] - 64)
+                    width = int(style.split(":")[1])*unit if cell else dock[0]-64
+                    formula = equations.render(segment, segment.startswith(("$$", r"\[")), ink, width)
+                    if cell:
+                        alignment = style.split(":")[2]
+                        gap = width - formula.get_width()
+                        x = gap if alignment == "right" else gap // 2 if alignment == "center" else 0
+                        padded = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, width, formula.get_height())
+                        padded.fill(0)
+                        formula.copy_area(0, 0, formula.get_width(), formula.get_height(), padded, x, 0)
+                        formula = padded
                     buf.insert_pixbuf(buf.get_end_iter(), formula)
                     return buf.get_char_count()
                 except Exception:
@@ -1045,7 +1070,7 @@ class Glance:
             buf.delete(buf.get_iter_at_offset(offset), buf.get_end_iter())
 
         def render(value):
-            for segment, style in features.markdown(value):
+            for segment, style in features.markdown(value, columns=columns()):
                 insert(segment, style)
             GLib.timeout_add(25, grow)
 
@@ -1169,7 +1194,7 @@ class Glance:
             batches = []
             lock = threading.Lock()
             streamed = False
-            live = features.LiveMarkdown(response_start)
+            live = features.LiveMarkdown(response_start, columns())
 
             def delta(chunk):
                 with lock:

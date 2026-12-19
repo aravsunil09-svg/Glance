@@ -343,6 +343,33 @@ class Tests {
             Check(view.SelectionFont.Bold,"live Markdown unfinished bold");
             live.Update(view,markdownExample+" **open",false);
             Check(view.Text.EndsWith("End **open"),"restore unmatched marker on completion");
+            view.Text="Q\n";
+            live=new LiveMarkdown();
+            string table="| Name | Score |\n| :--- | ---: |\n| **Alpha** | 42 |\n| "+@"a\|b"+" | `x|y` |";
+            foreach(char c in table)live.Append(view,c.ToString());
+            string snapshot=view.Text;
+            string[] rows=snapshot.Split('\n');
+            Check(rows.Length==5 && rows[1].StartsWith("Name") && rows[2].Contains("┼") &&
+                rows[3].StartsWith("Alpha") && rows[3].EndsWith("42") && rows[4].StartsWith("a|b") &&
+                rows[4].EndsWith("x|y"),"live Markdown table from one-character chunks");
+            view.Select(snapshot.IndexOf("Alpha"),5);
+            Check(view.SelectionFont.Bold,"live table bold cell");
+            int gridX=-1,index=2;
+            for(int row=1;row<=4;row++){
+                var point=view.GetPositionFromCharIndex(index+rows[row].IndexOf(row==2?'┼':'│'));
+                Check(index==view.GetFirstCharIndexFromLine(row) && (gridX<0 || Math.Abs(point.X-gridX)<=2),
+                      "table visual alignment row "+row+" x="+point.X);
+                gridX=point.X;
+                index+=rows[row].Length+1;
+            }
+            string tail="\n| Long value with several words | $x^2$ |\n\nAfter";
+            live.Append(view,tail);
+            Check(view.Text.StartsWith(snapshot) && view.Text.EndsWith("After") && view.Rtf.Contains(@"\pict"),
+                  "live table wraps and renders math");
+            string streamed=view.Text;
+            live.Update(view,table+tail,false);
+            Markdown.Render(view,2,table+tail);
+            Check(view.Text==streamed,"Markdown table history matches live output");
             Markdown.Render(view,0,@"\(\unknown{2}\) and \[unfinished");
             Check(view.Text.Contains("unknown") && view.Text.Contains("unfinished"),"unsupported math remains readable");
         }

@@ -109,18 +109,31 @@ internal static class Equations {
             return wmf.ToArray();
         }
     }
-    internal static bool Insert(RichTextBox box,string latex,bool display){
+    internal static bool Insert(RichTextBox box,string latex,bool display,int cellWidth=0,string align="left"){
         int pos=box.SelectionStart;
         try{
             using(var g=box.CreateGraphics())
             using(var bmp=Typeset(latex,display,box.Font.SizeInPoints*g.DpiY/72,
-                box.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-10,box.ForeColor,box.BackColor)){
-                int w=(int)Math.Round(bmp.Width*1440/g.DpiX),h=(int)Math.Round(bmp.Height*1440/g.DpiY);
-                int lower=display?0:Math.Max(0,(int)Math.Round(h/20.0-box.Font.SizeInPoints*.36));
-                box.SelectedRtf=@"{\rtf1\ansi{\dn"+lower+@"{\pict\wmetafile8\picw"+bmp.Width+@"\pich"+bmp.Height+
-                    @"\picwgoal"+w+@"\pichgoal"+h+" "+BitConverter.ToString(Picture(bmp)).Replace("-","")+"}}}";
-                return box.SelectionStart>pos;
+                cellWidth>0?cellWidth:box.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-10,box.ForeColor,box.BackColor)){
+                if(cellWidth>bmp.Width){
+                    using(var padded=new Bitmap(cellWidth,bmp.Height,PixelFormat.Format24bppRgb)){
+                        using(var canvas=Graphics.FromImage(padded)){
+                            canvas.Clear(box.BackColor);
+                            int gap=cellWidth-bmp.Width;
+                            canvas.DrawImageUnscaled(bmp,align=="right"?gap:align=="center"?gap/2:0,0);
+                        }
+                        return InsertImage(box,padded,g,display,pos);
+                    }
+                }
+                return InsertImage(box,bmp,g,display,pos);
             }
         }catch(Exception){return false;}
+    }
+    static bool InsertImage(RichTextBox box,Bitmap bmp,Graphics g,bool display,int pos){
+        int w=(int)Math.Round(bmp.Width*1440/g.DpiX),h=(int)Math.Round(bmp.Height*1440/g.DpiY);
+        int lower=display?0:Math.Max(0,(int)Math.Round(h/20.0-box.Font.SizeInPoints*.36));
+        box.SelectedRtf=@"{\rtf1\ansi{\dn"+lower+@"{\pict\wmetafile8\picw"+bmp.Width+@"\pich"+bmp.Height+
+            @"\picwgoal"+w+@"\pichgoal"+h+" "+BitConverter.ToString(Picture(bmp)).Replace("-","")+"}}}";
+        return box.SelectionStart>pos;
     }
 }
