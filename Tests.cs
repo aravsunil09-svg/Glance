@@ -296,6 +296,23 @@ class Tests {
         using(var view=new RichTextBox{ReadOnly=true,Width=305,BackColor=Color.FromArgb(28,47,60),
               ForeColor=Color.White,Font=new Font("Segoe UI",12)}){
             view.CreateControl();
+            string cases=@"\lfloor 2x\rfloor=
+\begin{cases}
+-1,&-\frac12\le x<0\\
+0,&0\le x<\frac12\\
+1,&\frac12\le x<1
+\end{cases}";
+            using(var bitmap=Equations.Typeset(cases,true,16,280,Color.White,Color.Black)){
+                Check(bitmap.Height>100 && bitmap.Width<=280,"piecewise floor function fits sidebar");
+                if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1")
+                    bitmap.Save("obj/cases.png",System.Drawing.Imaging.ImageFormat.Png);
+            }
+            var piecewise=new LiveMarkdown();
+            string example="Since\n\\[\n"+cases+"\n\\]";
+            foreach(char c in example)piecewise.Append(view,c.ToString());
+            Check(view.Rtf.Contains(@"\pict") && !view.Text.Contains("cases"),"live piecewise formula");
+            piecewise.Update(view,example,false);
+            Check(System.Text.RegularExpressions.Regex.Matches(view.Rtf,@"\\pict").Count==1,"piecewise formula inserted once");
             string integral=@"I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx";
             using(var bmp=Equations.Typeset(integral,true,16,280,view.ForeColor,view.BackColor)){
                 int ink=0;

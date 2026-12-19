@@ -17,7 +17,19 @@ for expr in (r"\[I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx\]",
     (raw, style), = features.markdown(expr)
     formula = equations.render(raw, style == "display", "#FAFAFA", 290)
     assert 20 < formula.get_width() <= 290 and formula.get_height() > 10
-print("GTK equation rendering passed")
+cases = r"""\[
+\lfloor 2x\rfloor=
+\begin{cases}
+-1,&-\frac12\le x<0\\
+0,&0\le x<\frac12\\
+1,&\frac12\le x<1
+\end{cases}
+\]"""
+(raw, style), = features.markdown(cases, live=True)
+assert style == "display" and raw == cases
+piecewise = equations.render(raw, True, "#FAFAFA", 280)
+assert 100 < piecewise.get_width() <= 280 and piecewise.get_height() > 75
+print("GTK piecewise floor function and equation rendering passed")
 from glance import bindings, Glance, Gtk, GLib, GdkPixbuf, CSS, opaque_image, draw_selection
 
 style = Gtk.CssProvider()

@@ -4,6 +4,48 @@ import re
 _parser = None
 
 
+def _cases(body, parse, width):
+    """Lay out values and conditions separately, with a single full-height brace."""
+    import numpy as np
+
+    rows = []
+    widths = [0, 0]
+    height = 0
+    for line in re.split(r"\\\\\s*(?:\[[0-9.]+(?:pt|em|ex)\])?", body):
+        if not line.strip():
+            continue
+        fields = re.split(r"(?<!\\)&", line)
+        if len(fields) > 2 or len(rows) >= 32:
+            raise ValueError("Invalid cases layout")
+        cells = [parse(field.strip()) for field in fields if field.strip()]
+        row_height = max(cell.shape[0] for cell in cells)
+        for i, cell in enumerate(cells):
+            widths[i] = max(widths[i], cell.shape[1])
+        rows.append((cells, row_height))
+        height += row_height + 12
+    brace = parse(r"\{")
+    h, bw = brace.shape
+    w = sum(widths) + bw + 16
+    if not rows or height > 4096 or w > min(16000, width / .24):
+        raise ValueError("Invalid cases size")
+    result = np.zeros((max(height, h), w), dtype=np.uint8)
+    # Stretch the straight stems, keeping the tips and center cusp sharp.
+    stems = np.ones(h, dtype=int)
+    stems[h//4] += max(0, height-h)//2
+    stems[3*h//4] += max(0, height-h+1)//2
+    result[:, :bw] = np.repeat(brace, stems, axis=0)
+    y = (result.shape[0]-height)//2 + 6
+    for cells, row_height in rows:
+        x = bw + 4
+        for i, cell in enumerate(cells):
+            ch, cw = cell.shape
+            top = y + (row_height-ch)//2
+            result[top:top+ch, x:x+cw] = cell
+            x += widths[i] + 12
+        y += row_height + 12
+    return result
+
+
 def render(raw, display, color, width):
     from gi.repository import GdkPixbuf, GLib
     import numpy as np
@@ -25,13 +67,24 @@ def render(raw, display, color, width):
             raise ValueError("Expression too deeply nested")
     pieces = []
     prop = FontProperties(size=15 if display else 12)
-    for piece in re.split(r"(\\boxed\{(?:[^{}]|\{[^{}]*\})*\})", body):
+
+    def parse(text):
+        # Mathtext requires braced fractions and the long comparison names.
+        text = re.sub(r"\\frac\s*([0-9A-Za-z])\s*([0-9A-Za-z])", r"\\frac{\1}{\2}", text)
+        text = re.sub(r"\\(le|ge)(?![a-zA-Z])", r"\\\1q", text)
+        return np.asarray(_parser.parse("$" + text + "$", dpi=192, prop=prop).image)
+
+    pattern = r"(\\begin\{d?cases\}.*?\\end\{d?cases\}|\\boxed\{(?:[^{}]|\{[^{}]*\})*\})"
+    for piece in re.split(pattern, body):
         if not piece.strip():
+            continue
+        if piece.startswith(r"\begin{") and r"\end{" in piece:
+            content = piece[piece.index("}")+1:piece.rindex(r"\end{")]
+            pieces.append(_cases(content, parse, width))
             continue
         boxed = piece.startswith(r"\boxed{")
         text = piece[7:-1] if boxed else piece
-        result = _parser.parse("$" + text + "$", dpi=192, prop=prop)
-        pixels = np.asarray(result.image)
+        pixels = parse(text)
         if boxed:
             pixels = np.pad(np.pad(pixels, 6), 2, constant_values=255)
         pieces.append(pixels)
