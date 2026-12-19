@@ -1025,23 +1025,29 @@ class Glance:
                 "italic": buf.create_tag("italic", style=Pango.Style.ITALIC),
                 "strike": buf.create_tag("strike", strikethrough=True)}
 
-        def render(value, schedule=True):
+        def insert(segment, style):
+            if style in ("display", "math"):
+                try:
+                    ink = themes.text_on(self.theme["Colors"][1])
+                    formula = equations.render(segment, style == "display", ink, dock[0] - 64)
+                    buf.insert_pixbuf(buf.get_end_iter(), formula)
+                    return buf.get_char_count()
+                except Exception:
+                    # Keep unsupported or incomplete TeX readable and copyable.
+                    style = "code"
+            if style in tags:
+                buf.insert_with_tags(buf.get_end_iter(), segment, tags[style])
+            else:
+                buf.insert(buf.get_end_iter(), segment)
+            return buf.get_char_count()
+
+        def truncate(offset):
+            buf.delete(buf.get_iter_at_offset(offset), buf.get_end_iter())
+
+        def render(value):
             for segment, style in features.markdown(value):
-                if style in ("display", "math"):
-                    try:
-                        ink = themes.text_on(self.theme["Colors"][1])
-                        formula = equations.render(segment, style == "display", ink, dock[0] - 64)
-                        buf.insert_pixbuf(buf.get_end_iter(), formula)
-                        continue
-                    except Exception:
-                        # Keep unsupported or incomplete TeX readable and copyable.
-                        style = "code"
-                if style in tags:
-                    buf.insert_with_tags(buf.get_end_iter(), segment, tags[style])
-                else:
-                    buf.insert(buf.get_end_iter(), segment)
-            if schedule:
-                GLib.timeout_add(25, grow)
+                insert(segment, style)
+            GLib.timeout_add(25, grow)
 
         view.get_style_context().add_class("reply")
         dock = None
@@ -1093,14 +1099,7 @@ class Glance:
             else:
                 if self.pending and status.get_text() != "Writing…":
                     status.set_text("Writing…")
-                for kind, value in live.feed(chunk):
-                    if kind == "formula":
-                        render(value, schedule=False)
-                    elif kind == "remove":
-                        start = buf.get_iter_at_offset(buf.get_char_count() - value)
-                        buf.delete(start, buf.get_end_iter())
-                    else:
-                        buf.insert(buf.get_end_iter(), value)
+                live.update(chunk, truncate, insert)
             if not growing:
                 growing = True
                 GLib.timeout_add(25, grow)
@@ -1170,7 +1169,7 @@ class Glance:
             batches = []
             lock = threading.Lock()
             streamed = False
-            live = features.LiveMath()
+            live = features.LiveMarkdown(response_start)
 
             def delta(chunk):
                 with lock:
@@ -1213,8 +1212,8 @@ class Glance:
                         private.set_visible(bool(prefs["mode"]))
                     status.set_text(failure)
                     return
-                buf.delete(buf.get_iter_at_offset(response_start), buf.get_end_iter())
-                render(answer)
+                live.update(answer, truncate, insert, final=True)
+                GLib.timeout_add(25, grow)
                 history.append((question, answer))
                 del history[:-6]
                 prompt.set_text("")

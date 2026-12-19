@@ -201,7 +201,7 @@ class Tests {
             string tally=Environment.GetEnvironmentVariable("GLANCE_TEST_COUNT");
             if(!String.IsNullOrEmpty(tally))File.AppendAllText(tally,"x");
             if(turn.Contains("Question: test question") && !String.IsNullOrEmpty(tally)){
-                Console.WriteLine("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"First \\\\(x^2\\\\) then \"}}");
+                Console.WriteLine("{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"**First** \\\\(x^2\\\\) then \"}}");
                 Console.Out.Flush();
                 if(!SpinWait.SpinUntil(()=>File.Exists(tally+".seen"),5000))return;
             }
@@ -312,7 +312,7 @@ class Tests {
                 view.Text.Contains(@"$a$") && view.Text.Contains("$5 and $10") && view.Text.Contains(@"\(x\)"),
                 "reply embeds equations and preserves code and prices");
             view.Text="Question\n";
-            var live=new LiveMath();
+            var live=new LiveMarkdown();
             live.Append(view,"First \\");
             live.Append(view,"[\n"+integral+"\n\\");
             Check(view.Text=="Question\nFirst ","hold split equation until its closing delimiter");
@@ -322,8 +322,27 @@ class Tests {
             foreach(char c in @"\(a_1\) $x^2$ $$\sqrt{2}$$ $2+3$ done")live.Append(view,c.ToString());
             Check(view.TextLength==length+4+3+5 && view.Text.EndsWith(" done"),"live math inserts four more pictures exactly once");
             live.Append(view,"\n`$x$` \n```tex\n\\(a\\)\n```\n$5 and $10");
-            Check(view.Text.EndsWith("$5 and $10") && view.Text.Contains(@"`$x$`") && view.Text.Contains(@"\(a\)"),
+            Check(view.Text.EndsWith("$5 and $10") && view.Text.Contains(@"$x$") && view.Text.Contains(@"\(a\)"),
                   "streaming math preserves code and currency");
+            view.Text="Q\n";
+            live=new LiveMarkdown();
+            string markdownExample="# Title\n- **bold** and *italic* or ~~gone~~\n> `code`\n```cs\n**raw**\n```\nEnd";
+            foreach(char c in markdownExample)live.Append(view,c.ToString());
+            Check(view.Text=="Q\nTitle\n•  bold and italic or gone\n│  code\n**raw**\nEnd",
+                "live Markdown across one-character batches");
+            view.Select(view.Text.IndexOf("bold"),4);
+            Check(view.SelectionFont.Bold,"live Markdown emphasis");
+            view.Select(view.Text.IndexOf("italic"),6);
+            Check(view.SelectionFont.Italic,"live Markdown italic");
+            view.Select(view.Text.IndexOf("gone"),4);
+            Check(view.SelectionFont.Strikeout,"live Markdown strike");
+            view.Select(view.Text.IndexOf("**raw**"),7);
+            Check(view.SelectionFont.Name=="Consolas","live fenced code is literal");
+            live.Append(view," **open");
+            view.Select(view.TextLength-4,4);
+            Check(view.SelectionFont.Bold,"live Markdown unfinished bold");
+            live.Update(view,markdownExample+" **open",false);
+            Check(view.Text.EndsWith("End **open"),"restore unmatched marker on completion");
             Markdown.Render(view,0,@"\(\unknown{2}\) and \[unfinished");
             Check(view.Text.Contains("unknown") && view.Text.Contains("unfinished"),"unsupported math remains readable");
         }
@@ -697,6 +716,9 @@ class Tests {
                                 foreach(Control item in card.Controls)if(item is RichTextBox){
                                     var reply=(RichTextBox)item;
                                     if(!done && reply.Text.EndsWith(" then ") && reply.Rtf.Contains(@"\pict") && !File.Exists(tally+".seen")){
+                                        reply.Select(reply.Text.LastIndexOf("First"),5);
+                                        Check(reply.SelectionFont.Bold,"live Markdown bold visible before completion");
+                                        reply.Select(reply.TextLength,0);
                                         File.WriteAllText(tally+".seen","visible");
                                         Check(true,"live math visible while provider is still writing");
                                     }

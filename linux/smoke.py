@@ -192,10 +192,10 @@ with tempfile.TemporaryDirectory() as directory:
     release = threading.Event()
 
     def stream_math(connection, key, question, png, history, update):
-        update(r"First \(\frac{1}{2}\) then ")
+        update(r"**First** \(\frac{1}{2}\) then ")
         assert release.wait(8)
         update("more")
-        return r"First \(\frac{1}{2}\) then more"
+        return r"**First** \(\frac{1}{2}\) then more"
 
     with patch("core.ask", side_effect=stream_math):
         click("Explain")
@@ -203,13 +203,15 @@ with tempfile.TemporaryDirectory() as directory:
         while time.monotonic() < deadline and not buf.get_slice(*buf.get_bounds(), True).endswith(" then "):
             Gtk.main_iteration_do(False)
             time.sleep(.002)
-        assert app.pending and "\ufffc" in buf.get_slice(*buf.get_bounds(), True)
+        assert app.pending and buf.get_slice(*buf.get_bounds(), True).endswith("First \ufffc then ")
+        first = buf.get_slice(*buf.get_bounds(), True).rindex("First")
+        assert buf.get_iter_at_offset(first).has_tag(buf.get_tag_table().lookup("bold"))
         release.set()
         while app.pending and time.monotonic() < deadline:
             Gtk.main_iteration_do(False)
             time.sleep(.002)
         assert buf.get_slice(*buf.get_bounds(), True).endswith("First \ufffc then more")
-        print("GTK equation visible before generation finishes, final reply has one image")
+        print("GTK bold and equation visible before generation finishes, final reply has one image")
 
     with patch.object(archive, "get_key", return_value=Fernet.generate_key()):
         archive.configure(1, 7, False)

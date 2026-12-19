@@ -119,6 +119,11 @@ static class Bindings {
 
 static class Markdown {
     static readonly Regex Token=new Regex(@"`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|(?<!\w)\*[^*]+\*(?!\w)|(?<!\w)_[^_]+_(?!\w)|~~[^~]+~~");
+    // Only the current line can have an unfinished inline style. Match its
+    // opening marker provisionally until the matching delimiter arrives.
+    static readonly Regex LiveInline=new Regex(
+        @"(?<!\w)(?:(?<bold>\*\*[^*]*\*?|__[^_]*_?)|(?<strike>~~[^~]*~?))\z|"+
+        Token.ToString()+@"|(?<code>`[^`]*)\z|(?<!\w)(?<italic>\*[^*\s][^*]*|_[^_\s][^_]*)\z");
     // Protect TeX before Markdown interprets * or _ inside a formula.
     static readonly Regex Delimiters=new Regex(@"(?m)^[ \t]*```[^\n]*(?:\n(?s:.*?)(?:^[ \t]*```[^\n]*|(?![\s\S])))?|`[^`\n]+`|(?<!\\)(?:\\\[(?s:.{1,1200}?)\\\]|\\\((?s:.{1,1200}?)\\\)|\$\$(?s:.{1,1200}?)\$\$|(?<!\$)\$(?![\s$])(?:\\\$|[^$\n]){1,1200}?(?<![\s\\])\$(?![\d$]))");
     // During streaming an unclosed code span is still literal. Hold the tail
@@ -126,9 +131,10 @@ static class Markdown {
     internal static readonly Regex LiveTokens=new Regex(Delimiters.ToString()+
         @"|`[^`\n]*(?=\n|\z)|(?<pending>(?<!\\)(?:\\\z|(?:\\\[|\\\(|\$\$)(?s:.{0,1200})\z|(?<!\$)\$(?![\s\d$])[^$\n]{0,1200}\z))");
     static readonly Regex Placeholder=new Regex(@"\uE000([0-9]+)\uE001");
-    public static void Parse(string source,Action<string,string> emit){
+    public static void Parse(string source,Action<string,string> emit,bool live=false){
         var formulas=new List<string>();
-        string masked=Delimiters.Replace(source.Replace("\r","").Replace('\uE000','\uFFFD'),m=>{
+        string masked=(live?LiveTokens:Delimiters).Replace(source.Replace("\r","").Replace('\uE000','\uFFFD'),m=>{
+            if(live && m.Groups["pending"].Success)return "";
             string v=m.Value;
             if(v.TrimStart().StartsWith("`") || formulas.Count>=128)return v;
             formulas.Add(v);
@@ -143,12 +149,14 @@ static class Markdown {
                 pos=m.Index+m.Length;
             }
             if(pos<s.Length)emit(s.Substring(pos),kind);
-        });
+        },live);
     }
-    static void ParseText(string source,Action<string,string> emit){
+    static void ParseText(string source,Action<string,string> emit,bool live){
         bool fenced=false,first=true;
-        foreach(string raw in source.Replace("\r","").Split('\n')){
-            string line=raw;
+        var lines=source.Split('\n');
+        for(int i=0;i<lines.Length;i++){
+            string line=lines[i];
+            bool partial=live && i==lines.Length-1;
             if(line.TrimStart().StartsWith("```")){fenced=!fenced;continue;}
             if(!first)emit("\n","plain");
             first=false;
@@ -159,9 +167,19 @@ static class Markdown {
             else if(line.StartsWith("> ")){style="quote";line="│  "+line.Substring(2);}
             else line=Regex.Replace(line,@"^(\s*)[-*+] +","$1•  ");
             int pos=0;
-            foreach(Match match in Token.Matches(line)){
+            foreach(Match match in (partial?LiveInline:Token).Matches(line)){
                 if(match.Index>pos)emit(line.Substring(pos,match.Index-pos),style);
                 string v=match.Value;
+                if(partial && (match.Groups["bold"].Success || match.Groups["strike"].Success ||
+                                  match.Groups["code"].Success || match.Groups["italic"].Success)){
+                    bool pair=match.Groups["bold"].Success || match.Groups["strike"].Success;
+                    string value=v.Substring(pair?2:1);
+                    if(pair)value=value.TrimEnd(v[0]);
+                    if(value.Length>0)emit(value,match.Groups["bold"].Success?"bold":match.Groups["strike"].Success?
+                        "strike":match.Groups["code"].Success?"code":"italic");
+                    pos=match.Index+match.Length;
+                    continue;
+                }
                 int n=v[0]!='`' && v[0]==v[1]?2:1;
                 emit(v.Substring(n,v.Length-2*n),v[0]=='`'?"code":v[0]=='~'?"strike":n==2?"bold":"italic");
                 pos=match.Index+match.Length;
@@ -170,63 +188,76 @@ static class Markdown {
         }
     }
     public static void Render(RichTextBox box,int start,string source){
+        var spans=new List<Run>();
+        Parse(source,(v,k)=>spans.Add(new Run(v,k)));
+        Write(box,start,spans,0,0);
+    }
+    internal sealed class Run {
+        internal readonly string Text,Style;
+        internal int End;
+        internal Run(string text,string style){Text=text;Style=style;}
+    }
+    internal static void Write(RichTextBox box,int start,List<Run> spans,int first,int skip){
         box.Select(start,box.TextLength-start);
-        box.SelectedText="";
+        if(box.SelectionLength>0)box.SelectedRtf=@"{\rtf1\ansi }";
         using(var bold=new Font(box.Font,FontStyle.Bold))
         using(var heading=new Font(box.Font.FontFamily,box.Font.SizeInPoints*1.22f,FontStyle.Bold))
         using(var italic=new Font(box.Font,FontStyle.Italic))
         using(var strike=new Font(box.Font,FontStyle.Strikeout))
         using(var mono=new Font("Consolas",box.Font.SizeInPoints)){
-            Parse(source,(v,kind)=>{
+            for(int i=first;i<spans.Count;i++){
+                Run span=spans[i];
+                string v=span.Text.Substring(i==first?skip:0),kind=span.Style;
                 if(kind=="math" || kind=="display"){
                     int n=v.StartsWith("$") && !v.StartsWith("$$")?1:2;
-                    if(Equations.Insert(box,v.Substring(n,v.Length-2*n),kind=="display"))return;
+                    if(Equations.Insert(box,v.Substring(n,v.Length-2*n),kind=="display")){
+                        span.End=box.SelectionStart;
+                        continue;
+                    }
                     kind="code";
                 }
                 box.SelectionFont=kind=="code"?mono:kind=="heading"?heading:kind=="bold"?bold:
                     kind=="strike"?strike:kind=="italic"?italic:box.Font;
                 box.SelectionColor=kind=="quote"||kind=="heading"?Palette.Visible(Card.Sky,Card.Surface):Palette.TextOn(Card.Surface);
                 box.SelectedText=v;
-            });
+                span.End=box.SelectionStart;
+            }
             box.SelectionFont=box.Font;
             box.SelectionColor=Palette.TextOn(Card.Surface);
         }
     }
 }
 
-// Keep only the raw suffix after the last equation. The displayed prefix
-// can contain RichEdit objects, whose offsets differ from the LaTeX source.
-sealed class LiveMath {
-    readonly System.Text.StringBuilder tail=new System.Text.StringBuilder();
-    int written,count;
-    static readonly char[] markers={'\\','$',']',')','`'};
-    bool tracking;
+// Reconcile styled runs, keeping the actual RichEdit offset of each one.
+// An equation is one embedded object even when its TeX spans several lines.
+sealed class LiveMarkdown {
+    readonly System.Text.StringBuilder source=new System.Text.StringBuilder();
+    List<Markdown.Run> previous=new List<Markdown.Run>();
+    int start=-1;
+
     internal void Append(RichTextBox box,string batch){
-        batch=batch.Replace("\r","");
-        tail.Append(batch);
-        if(!tracking && batch.IndexOfAny(markers)<0){
-            box.AppendText(batch);
-            written+=batch.Length;
-            return;
+        if(start<0)start=box.TextLength;
+        source.Append(batch);
+        Update(box,source.ToString(),true);
+    }
+    internal void Update(RichTextBox box,string value,bool live){
+        var next=new List<Markdown.Run>();
+        Markdown.Parse(value,(v,k)=>next.Add(new Markdown.Run(v,k)),live);
+        int i=0,skip=0,offset=start;
+        while(i<previous.Count && i<next.Count){
+            var a=previous[i];var b=next[i];
+            if(a.Style!=b.Style)break;
+            if(a.Text!=b.Text){
+                if(a.Style!="math" && a.Style!="display" && b.Text.StartsWith(a.Text,StringComparison.Ordinal)){
+                    skip=a.Text.Length;
+                    offset=a.End;
+                }
+                break;
+            }
+            offset=b.End=a.End;
+            i++;
         }
-        tracking=true;
-        string source=tail.ToString();
-        int consumed=0,visible=source.Length;
-        foreach(Match m in Markdown.LiveTokens.Matches(source)){
-            if(m.Value.TrimStart().StartsWith("`"))continue;
-            if(count>=128)break;
-            if(m.Groups["pending"].Success){visible=m.Index;break;}
-            // A numeric dollar span may initially look like a price. Replace
-            // those characters in the same selection as the inline picture.
-            int remove=Math.Max(0,written-m.Index);
-            if(m.Index>written)box.AppendText(source.Substring(written,m.Index-written));
-            Markdown.Render(box,box.TextLength-remove,m.Value);
-            consumed=written=m.Index+m.Length;
-            count++;
-        }
-        if(visible>written)box.AppendText(source.Substring(written,visible-written));
-        written=Math.Max(visible,written)-consumed;
-        tail.Remove(0,consumed);
-        if(consumed>0)tracking=tail.ToString().IndexOfAny(markers)>=0;
+        if(i<previous.Count || i<next.Count)Markdown.Write(box,offset,next,i,skip);
+        previous=next;
     }
 }

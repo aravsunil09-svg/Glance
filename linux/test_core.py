@@ -33,25 +33,48 @@ class ReleaseFeatures(unittest.TestCase):
         self.assertIn("$5 and $10", "".join(v for v, _ in spans))
         self.assertEqual(list(features.markdown("```tex\n$x$\n```")), [("$x$", "code")])
 
-    def test_live_equations(self):
-        live = features.LiveMath()
-        self.assertEqual(list(live.feed("First \\")), [("text", "First ")])
-        self.assertEqual(list(live.feed("[\n\\frac{1}{2}\n\\")), [])
-        self.assertEqual(list(live.feed("] then ")), [
-            ("formula", "\\[\n\\frac{1}{2}\n\\]"), ("text", " then ")])
-        source = r"\(a_1\) $x^2$ $$\sqrt{2}$$ $2+3$ done"
-        literal = "\n`$literal$`\n```tex\n\\(a\\)\n```\n$5 and $10"
-        for step in (1, 2, 5, 100):
-            output = ""
-            stream = features.LiveMath()
-            text = source + literal
-            for i in range(0, len(text), step):
-                for kind, value in stream.feed(text[i:i+step]):
-                    if kind == "remove":
-                        output = output[:-value]
-                    else:
-                        output += "#" if kind == "formula" else value
-            self.assertEqual(output, "# # # # done" + literal)
+    def test_live_markdown(self):
+        source = ("# Title\n- **bold** and *italic*, __strong__ and ~~gone~~\n"
+                  "> `**code**`\n```tex\n\\(x\\) **literal**\n```\n"
+                  "First \\[\n\\frac{1}{2}\n\\] then " + r"\(a_1\) $x^2$ $$\sqrt{2}$$ $2+3$"
+                  "\n`$literal$`\n$5 and $10")
+        for step in (1, 2, 5, 21, 100):
+            output = [("Q", "question")]
+            images = []
+
+            def insert(value, kind):
+                if kind in ("math", "display"):
+                    images.append(value)
+                    output.append((value, kind))
+                else:
+                    output.extend((c, kind) for c in value)
+                return len(output)
+
+            def truncate(offset):
+                del output[offset:]
+
+            live = features.LiveMarkdown(len(output))
+            for i in range(0, len(source), step):
+                live.update(source[i:i+step], truncate, insert)
+            expected = [("Q", "question")]
+            for text, kind in features.markdown(source):
+                if kind in ("math", "display"):
+                    expected.append((text, kind))
+                else:
+                    expected.extend((c, kind) for c in text)
+            self.assertEqual(output, expected)
+            live.update(source, truncate, insert, final=True)
+            self.assertEqual(output, expected)
+            self.assertEqual(len(images), 5)
+
+    def test_partial_markup(self):
+        for raw, text, style in [("**hel", "hel", "bold"), ("_em", "em", "italic"),
+                                 ("~~old", "old", "strike"), ("`abc", "abc", "code"),
+                                 ("# Hi", "Hi", "heading"), ("> Hi", "│  Hi", "quote"),
+                                 ("- abc", "•  abc", "plain"), ("```py\n*a", "*a", "code")]:
+            self.assertEqual(list(features.markdown(raw, live=True)), [(text, style)])
+        self.assertEqual(list(features.markdown("First \\[\n\\frac{1}{2}\n\\", live=True)), [("First ", "plain")])
+        self.assertEqual(list(features.markdown("**unfinished")), [("**unfinished", "plain")])
 
     def test_shared_theme(self):
         with tempfile.TemporaryDirectory() as folder:
