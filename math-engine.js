@@ -40,7 +40,8 @@ function render([source, display, em, width, ink]) {
 }
 
 function reply(line) {
-    try { return JSON.stringify(render(JSON.parse(line))); }
+    // .NET Framework can prepend a UTF-8 BOM on redirected stdin.
+    try { return JSON.stringify(render(JSON.parse(line.replace(/^\uFEFF/, "")))); }
     catch (_) { return "null"; }
 }
 if (typeof std !== "undefined") {
