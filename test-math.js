@@ -25,10 +25,12 @@ async function main() {
             "\\DeclareMathOperator{\\glancetest}{Test}\\glancetest"
         ]) {
             assert.match(await render(definition), /^<svg/);
-            assert.equal(await render("\\glancetest"), null);
+            assert.equal(await render("\\glancetest"), "!unknown-command");
         }
-        assert.equal(await render("\\newcommand{\\glancetest}{x}\\unknown"), null);
-        assert.equal(await render("\\glancetest"), null);
+        assert.equal(await render("\\newcommand{\\glancetest}{x}\\unknown"), "!unknown-command");
+        assert.equal(await render("\\glancetest"), "!unknown-command");
+        assert.equal(await render("\\includegraphics{private}"), "!input-rejected");
+        assert.equal(await render("x".repeat(200)), "!too-wide");
         const numbered = "\\begin{equation}x=1\\label{eq:a}\\end{equation}";
         const first = await render(numbered);
         assert.match(first, /^<svg/);

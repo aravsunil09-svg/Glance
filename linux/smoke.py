@@ -12,6 +12,8 @@ import themes
 import equations
 import features
 
+math_temp = tempfile.TemporaryDirectory()
+core.CONFIG = Path(math_temp.name) / "settings"
 for tex in (r"\begin{pmatrix}1&2\\3&4\end{pmatrix}", r"\ce{2H2 + O2 -> 2H2O}",
             r"\begin{aligned}x&=a+b\\y&=c\end{aligned}", r"\braket{\psi|\phi}"):
     bitmap = equations._mathjax(tex, True, "#FAFAFA", 280)
@@ -31,7 +33,11 @@ I&=\pi\int_0^{\pi/2}
 \end{aligned}"""
 bitmap = equations._mathjax(derivation, True, "#FAFAFA", 280)
 assert bitmap and 100 < bitmap.get_width() <= 280 and bitmap.get_height() > 65
-print("GTK MathJax restart after worker exit passed")
+assert equations._mathjax(r"\privateExample{secret123}", True, "#FAFAFA", 280) is None
+events = equations.log_path().read_text()
+assert "unexpected-exit" in events and "exit=-9" in events and "recovered" in events
+assert "unknown-command" in events and "privateExample" not in events and "secret123" not in events
+print("GTK MathJax restart and diagnostic privacy passed")
 
 for expr in (r"\[I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx\]",
              r"\(x=1\Rightarrow u=0\)", r"$$-\cos(37\pi)+\cos(0)=1+1=\boxed{2}$$"):

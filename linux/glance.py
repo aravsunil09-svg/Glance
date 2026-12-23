@@ -743,6 +743,14 @@ class Glance:
             delay = options[(options.index(delay)+1) % len(options)]
             close_delay.set_label(delay_label())
 
+        def open_math_log():
+            equations.log_event("log-opened")
+            try:
+                Gio.AppInfo.launch_default_for_uri(equations.log_path().resolve().as_uri(), None)
+            except (GLib.Error, OSError):
+                note.set_text(f"Math log location: {equations.log_path()}")
+
+        button(tools, "Math log", open_math_log)
         close_delay = button(tools, delay_label(), cycle_delay)
         footer = add(box, row())
         button(footer, "Capture shortcut", rebind)
@@ -1070,7 +1078,8 @@ class Glance:
                         formula = padded
                     buf.insert_pixbuf(buf.get_end_iter(), formula)
                     return buf.get_char_count()
-                except Exception:
+                except Exception as exc:
+                    equations.log_event(f"source-text type={type(exc).__name__}")
                     # Keep unsupported or incomplete TeX readable and copyable.
                     style = "code"
             if style in tags:

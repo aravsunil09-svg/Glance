@@ -27,7 +27,14 @@ internal static class Equations {
     internal static Bitmap Typeset(string latex,bool display,float em,int width,Color ink,Color paper){
         var rendered=MathEngine.Render(latex,display,em,width,ink,paper);
         if(rendered!=null)return rendered;
-        return Fallback(latex,display,em,width,ink,paper);
+        try{
+            var image=Fallback(latex,display,em,width,ink,paper);
+            MathLog.Write("fallback=WPF rendered");
+            return image;
+        }catch(Exception ex){
+            MathLog.Write("fallback=WPF failed type="+ex.GetType().Name);
+            throw;
+        }
     }
 
     internal static Bitmap Fallback(string latex,bool display,float em,int width,Color ink,Color paper){
@@ -143,7 +150,7 @@ internal static class Equations {
                 }
                 return InsertImage(box,bmp,g,display,pos);
             }
-        }catch(Exception){return false;}
+        }catch(Exception ex){MathLog.Write("source-text type="+ex.GetType().Name);return false;}
     }
     static bool InsertImage(RichTextBox box,Bitmap bmp,Graphics g,bool display,int pos){
         int w=(int)Math.Round(bmp.Width*1440/g.DpiX),h=(int)Math.Round(bmp.Height*1440/g.DpiY);

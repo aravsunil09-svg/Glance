@@ -296,6 +296,9 @@ class Tests {
         using(var view=new RichTextBox{ReadOnly=true,Width=305,BackColor=Color.FromArgb(28,47,60),
               ForeColor=Color.White,Font=new Font("Segoe UI",12)}){
             view.CreateControl();
+            var diagnosticFolder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()));
+            Provider.FileName=Path.Combine(diagnosticFolder.FullName,"connection.dat");
+            File.WriteAllText(MathLog.FileName,new string('x',256*1024));
             foreach(string formula in new[]{@"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
                     @"\begin{aligned}a&=b+c\\&=d\end{aligned}",@"\mathbb{R}\xrightarrow{\alpha}\mathcal{F}",
                     @"\ce{2H2 + O2 -> 2H2O}",@"\cancel{x}+\underbrace{a+b}_{n}",@"\braket{\psi|\phi}"}){
@@ -333,6 +336,12 @@ I&=\pi\int_0^{\pi/2}
             Check(view.Rtf.Contains(@"\pict") && !view.Text.Contains("begin"),"MathJax standalone align");
             view.Clear();
             Check(MathEngine.Render(@"\includegraphics{file}",true,16,280,Color.White,Color.Black)==null,"MathJax blocks external content");
+            MathEngine.Render(@"\privateExample{secret123}",true,16,280,Color.White,Color.Black);
+            string diagnostic=File.ReadAllText(MathLog.FileName);
+            Check(diagnostic.Contains("unexpected-exit") && diagnostic.Contains("exit=") &&
+                diagnostic.Contains("recovered") && diagnostic.Contains("unknown-command") &&
+                !diagnostic.Contains("privateExample") && !diagnostic.Contains("secret123") &&
+                File.Exists(MathLog.FileName+".1"),"MathJax diagnostics recovery, rotation and privacy");
             string cases=@"\lfloor 2x\rfloor=
 \begin{cases}
 -1,&-\frac12\le x<0\\
@@ -426,6 +435,10 @@ I&=\pi\int_0^{\pi/2}
             Check(view.Text==streamed,"Markdown table history matches live output");
             Markdown.Render(view,0,@"\(\unknown{2}\) and \[unfinished");
             Check(view.Text.Contains("unknown") && view.Text.Contains("unfinished"),"unsupported math remains readable");
+            File.Delete(MathLog.FileName);
+            File.Delete(MathLog.FileName+".1");
+            diagnosticFolder.Delete();
+            Provider.FileName=Path.Combine(Path.GetTempPath(),"connection.dat");
         }
         var exported=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(Palette.Preset(4));
         Check(ThemeEditor.Decode(exported).Liquid,"shared theme round trip");

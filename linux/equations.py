@@ -8,6 +8,36 @@ import select
 import subprocess
 import time
 
+import core
+import updates
+
+_REASONS = {"!input-rejected", "!empty-layout", "!too-wide", "!image-limit", "!svg-rejected",
+            "!unknown-command", "!unknown-environment", "!tex-error", "!engine-error"}
+_stage = "idle"
+_requests = 0
+
+
+def log_path():
+    return core.CONFIG.with_name("mathjax.log")
+
+
+def log_event(event):
+    """Only fixed codes and numeric metadata. Never include messages or source."""
+    try:
+        path = log_path()
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size >= 256 * 1024:
+            path.replace(path.with_suffix(".log.1"))
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        worker = f" worker={_worker.pid} requests={_requests}" if _worker else ""
+        if _worker and _worker.poll() is not None:
+            worker += f" exit={_worker.returncode}"
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600), "a") as stream:
+            stream.write(f"{stamp} Glance {updates.VERSION} Linux pid={os.getpid()} {event}{worker}\n")
+    except OSError:
+        pass
+
+
 _worker = None
 _retry_after = 0
 
@@ -33,20 +63,34 @@ def _mathjax(source, display, color, width):
     global _retry_after
     if time.monotonic() < _retry_after:
         return None
+    recovering = bool(_retry_after)
+    _retry_after = 0
     for attempt in range(2):
+        start = time.monotonic()
         try:
             if _worker is not None and _worker.poll() is not None:
+                log_event("unexpected-exit")
+                recovering = True
                 _stop()
-            return _render_once(source, display, color, width)
-        except (ValueError, OSError, subprocess.SubprocessError):
+            image = _render_once(source, display, color, width)
+            if recovering and image is not None:
+                log_event("recovered")
+            return image
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            elapsed = int((time.monotonic() - start) * 1000)
+            log_event(f"failure stage={_stage} attempt={attempt+1} elapsed_ms={elapsed} "
+                      f"type={type(exc).__name__} errno={getattr(exc, 'errno', None)}")
+            recovering = True
             _stop()
+    log_event("cooldown seconds=10")
     _retry_after = time.monotonic() + 10
     return None
 
 
 def _render_once(source, display, color, width):
-    global _worker
+    global _worker, _stage, _requests
     if _worker is None:
+        _stage = "launch"
         engine = Path(__file__).with_name("engine.js")
         if not engine.is_file():
             engine = engine.parent.parent / "obj/math/engine.js"
@@ -54,9 +98,14 @@ def _render_once(source, display, color, width):
             ["/usr/bin/node", "--max-old-space-size=96", str(engine)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env={"PATH": "/usr/bin:/bin"})
+        _requests = 0
+        log_event("started")
+    _requests += 1
+    _stage = "send"
     payload = json.dumps([source, display, 20 if display else 16, width, color])
     _worker.stdin.write(payload.encode("ascii") + b"\n")
     _worker.stdin.flush()
+    _stage = "response"
     deadline = time.monotonic() + 2.5
     result = bytearray()
     while not result.endswith(b"\n"):
@@ -64,21 +113,33 @@ def _render_once(source, display, color, width):
         if remaining <= 0 or not select.select([_worker.stdout], [], [], remaining)[0]:
             raise TimeoutError()
         data = os.read(_worker.stdout.fileno(), 65536)
-        if not data or len(result) + len(data) > 4000000:
+        if not data:
+            raise BrokenPipeError()
+        if len(result) + len(data) > 4000000:
+            _stage = "response-limit"
             raise ValueError("Invalid math response")
         result.extend(data)
-    if result.strip() == b"RESTART":
+    if result.strip() in (b"RESTART", b"OOM"):
+        _stage = "out-of-memory" if result.strip() == b"OOM" else "runtime-exhausted"
         raise OSError("Math worker exhausted")
+    _stage = "decode"
     svg = json.loads(result)
-    if not svg:
+    if isinstance(svg, str) and svg in _REASONS:
+        log_event(f"rejected reason={svg[1:]} width={width}")
         return None
+    if not isinstance(svg, str) or not svg.startswith("<svg"):
+        raise ValueError("Invalid SVG")
     from gi.repository import GdkPixbuf, GLib
     try:
         loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
         loader.write(svg.encode("utf-8"))
         loader.close()
-        return loader.get_pixbuf()
+        image = loader.get_pixbuf()
+        if image is None:
+            log_event("raster-failure empty")
+        return image
     except GLib.Error:
+        log_event("raster-failure GLib")
         return None
 
 _parser = None
@@ -131,6 +192,16 @@ def render(raw, display, color, width):
     image = _mathjax(raw[n:-n], display, color, width)
     if image is not None:
         return image
+    try:
+        result = _fallback(raw, display, color, width, n)
+    except Exception as exc:
+        log_event(f"fallback=Mathtext failed type={type(exc).__name__}")
+        raise
+    log_event("fallback=Mathtext rendered")
+    return result
+
+
+def _fallback(raw, display, color, width, n):
     from gi.repository import GdkPixbuf, GLib
     import numpy as np
     from matplotlib.font_manager import FontProperties

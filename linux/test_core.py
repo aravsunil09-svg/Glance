@@ -13,10 +13,30 @@ import archive
 import time
 import themes
 import features
+import equations
 import updates
 
 
 class ReleaseFeatures(unittest.TestCase):
+    def test_math_log(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(core, "CONFIG", Path(directory)/"connection.json"), \
+                patch.object(equations, "_retry_after", 0), \
+                patch.object(equations, "_stage", "response"), \
+                patch.object(equations, "_worker", None):
+            path = equations.log_path()
+            path.write_bytes(b"x"*262144)
+            with patch.object(equations, "_render_once", side_effect=TimeoutError("private123")):
+                self.assertIsNone(equations._mathjax("private123", True, "#ffffff", 280))
+            log = path.read_text()
+            self.assertIn("failure stage=response attempt=2", log)
+            self.assertIn("TimeoutError", log)
+            self.assertIn("cooldown", log)
+            self.assertNotIn("private123", log)
+            self.assertTrue(path.with_suffix(".log.1").exists())
+            with patch("os.open", side_effect=PermissionError()):
+                equations.log_event("started")
+
     def test_markdown(self):
         spans = list(features.markdown("# Title\n- **text** and `code`\n```py\n**raw**\n```"))
         self.assertIn(("Title", "heading"), spans)

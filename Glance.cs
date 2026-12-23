@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.4.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.3.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -305,10 +305,11 @@ class Glance : Form {
                 delay=options[(Array.IndexOf(options,delay)+1)%options.Length];
                 showDelay();
             };
-            var chats=c.ActionButton("Chat history",24,487,432,false);
+            c.ActionButton("Math log",24,487,119,false).Click+=(s,e)=>MathLog.Open(c);
+            var chats=c.ActionButton("Chat history",152,487,304,false);
             Action<int> select=i=>{
                 check.Visible=i==5;
-                chats.Width=c.Px(i==5?260:432);
+                chats.Width=c.Px(i==5?134:304);
                 selected=i;
                 list.Text=Provider.Names[i];
                 foreach(Control item in new Control[]{urlLabel,url.Parent,modelLabel,model.Parent,keyLabel,key.Parent})item.Visible=i!=4;
