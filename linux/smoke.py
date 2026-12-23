@@ -19,6 +19,19 @@ for tex in (r"\begin{pmatrix}1&2\\3&4\end{pmatrix}", r"\ce{2H2 + O2 -> 2H2O}",
     assert max(bitmap.get_pixels()[3::4]) > 0
 assert equations._mathjax(r"\includegraphics{file}", True, "#FAFAFA", 280) is None
 print("GTK MathJax matrix, chemistry, alignment and braket passed")
+equations._worker.kill()
+equations._worker.wait()
+derivation = r"""\begin{aligned}
+I&=\pi\int_0^{\pi/2}
+\left[x-\left(x+\frac{\pi}{2}
+\right)\right]f(x)\,dx\\
+&=-\frac{\pi^2}{2}\int_0^{\pi/2}
+\frac{\sin x\cos x}{\sin^4x+
+\cos^4x}\,dx.
+\end{aligned}"""
+bitmap = equations._mathjax(derivation, True, "#FAFAFA", 280)
+assert bitmap and 100 < bitmap.get_width() <= 280 and bitmap.get_height() > 65
+print("GTK MathJax restart after worker exit passed")
 
 for expr in (r"\[I=\int_1^{e^{37}}\frac{\pi\sin(\pi\ln x)}{x}\,dx\]",
              r"\(x=1\Rightarrow u=0\)", r"$$-\cos(37\pi)+\cos(0)=1+1=\boxed{2}$$"):

@@ -9,7 +9,7 @@ import subprocess
 import time
 
 _worker = None
-_disabled = False
+_retry_after = 0
 
 
 def _stop():
@@ -17,7 +17,10 @@ def _stop():
     if _worker is not None:
         _worker.kill()
         _worker.wait()
-        _worker.stdin.close()
+        try:
+            _worker.stdin.close()
+        except BrokenPipeError:
+            pass
         _worker.stdout.close()
         _worker = None
 
@@ -27,36 +30,44 @@ atexit.register(_stop)
 
 def _mathjax(source, display, color, width):
     """Render one request at a time on the GTK thread with a bounded local worker."""
-    global _worker, _disabled
-    if _disabled:
+    global _retry_after
+    if time.monotonic() < _retry_after:
         return None
-    try:
-        if _worker is None:
-            engine = Path(__file__).with_name("engine.js")
-            if not engine.is_file():
-                engine = engine.parent.parent / "obj/math/engine.js"
-            _worker = subprocess.Popen(
-                ["/usr/bin/node", "--max-old-space-size=96", str(engine)],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                env={"PATH": "/usr/bin:/bin"})
-        payload = json.dumps([source, display, 20 if display else 16, width, color])
-        _worker.stdin.write(payload.encode("ascii") + b"\n")
-        _worker.stdin.flush()
-        deadline = time.monotonic() + 2.5
-        result = bytearray()
-        while not result.endswith(b"\n"):
-            remaining = deadline-time.monotonic()
-            if remaining <= 0 or not select.select([_worker.stdout], [], [], remaining)[0]:
-                raise TimeoutError()
-            data = os.read(_worker.stdout.fileno(), 65536)
-            if not data or len(result) + len(data) > 4000000:
-                raise ValueError("Invalid math response")
-            result.extend(data)
-        svg = json.loads(result)
-    except (ValueError, OSError, subprocess.SubprocessError):
-        _stop()
-        _disabled = True
-        return None
+    for attempt in range(2):
+        try:
+            if _worker is not None and _worker.poll() is not None:
+                _stop()
+            return _render_once(source, display, color, width)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            _stop()
+    _retry_after = time.monotonic() + 10
+    return None
+
+
+def _render_once(source, display, color, width):
+    global _worker
+    if _worker is None:
+        engine = Path(__file__).with_name("engine.js")
+        if not engine.is_file():
+            engine = engine.parent.parent / "obj/math/engine.js"
+        _worker = subprocess.Popen(
+            ["/usr/bin/node", "--max-old-space-size=96", str(engine)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/bin:/bin"})
+    payload = json.dumps([source, display, 20 if display else 16, width, color])
+    _worker.stdin.write(payload.encode("ascii") + b"\n")
+    _worker.stdin.flush()
+    deadline = time.monotonic() + 2.5
+    result = bytearray()
+    while not result.endswith(b"\n"):
+        remaining = deadline-time.monotonic()
+        if remaining <= 0 or not select.select([_worker.stdout], [], [], remaining)[0]:
+            raise TimeoutError()
+        data = os.read(_worker.stdout.fileno(), 65536)
+        if not data or len(result) + len(data) > 4000000:
+            raise ValueError("Invalid math response")
+        result.extend(data)
+    svg = json.loads(result)
     if not svg:
         return None
     from gi.repository import GdkPixbuf, GLib

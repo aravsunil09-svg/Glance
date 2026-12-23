@@ -27,6 +27,10 @@ internal static class Equations {
     internal static Bitmap Typeset(string latex,bool display,float em,int width,Color ink,Color paper){
         var rendered=MathEngine.Render(latex,display,em,width,ink,paper);
         if(rendered!=null)return rendered;
+        return Fallback(latex,display,em,width,ink,paper);
+    }
+
+    internal static Bitmap Fallback(string latex,bool display,float em,int width,Color ink,Color paper){
         if(latex.Length>1200 || width<32 || Regex.IsMatch(latex,@"\\(?:input|include|href|url|def|newcommand|color|rule|hspace|vspace)"))
             throw new FormatException();
         int depth=0;
@@ -37,6 +41,10 @@ internal static class Equations {
         var row=new Media.DrawingVisual();
         latex=Regex.Replace(latex.Trim(),@"\\[dt]frac\b",@"\frac");
         latex=Regex.Replace(latex,@"\s+"," ");
+        // Keep multi-line derivations legible even when the helper cannot run.
+        latex=Regex.Replace(latex,@"\\begin\{(aligned|align\*?|gathered|gather\*?)\}(.*?)\\end\{\1\}",
+            m=>@"\matrix{"+m.Groups[2].Value.Trim()+"}");
+        latex=Regex.Replace(latex,@"\\displaystyle\b","");
         // WPF-Math supports a matrix command but no LaTeX cases environment.
         latex=Regex.Replace(latex,@"\\begin\{d?cases\}(.*?)\\end\{d?cases\}",m=>{
             string body=Regex.Replace(m.Groups[1].Value,@"\\\\\s*(?:\[[0-9.]+(?:pt|em|ex)\])?\s*",m2=>@"\\");

@@ -303,6 +303,31 @@ class Tests {
                     Check(rendered!=null && rendered.Width<=280 && rendered.Height>12,"MathJax "+formula);
                 }
             }
+            string derivation=@"\begin{aligned}
+I&=\pi\int_0^{\pi/2}
+\left[x-\left(x+\frac{\pi}{2}
+\right)\right]f(x)\,dx\\
+&=-\frac{\pi^2}{2}\int_0^{\pi/2}
+\frac{\sin x\cos x}{\sin^4x+
+\cos^4x}\,dx.
+\end{aligned}";
+            using(var backup=Equations.Fallback(derivation,true,16,280,Color.White,Color.Black)){
+                Check(backup.Height>45 && backup.Width<=280,"aligned integral without worker");
+                if(Environment.GetEnvironmentVariable("GLANCE_TEST_RENDER")=="1")
+                    backup.Save("obj/backup.png",System.Drawing.Imaging.ImageFormat.Png);
+            }
+            var interrupted=new LiveMarkdown();
+            interrupted.Append(view,@"Now, since \(f(x+\pi/2)=-f(x)\),");
+            var process=(System.Diagnostics.Process)typeof(MathEngine).GetField("worker",
+                System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            process.Kill();
+            process.WaitForExit();
+            foreach(char c in "\n\\[\n"+derivation+"\n\\]")interrupted.Append(view,c.ToString());
+            Check(System.Text.RegularExpressions.Regex.Matches(view.Rtf,@"\\pict").Count==2 &&
+                !view.Text.Contains("aligned"),"aligned integral after worker exit");
+            using(var recovered=MathEngine.Render(derivation,true,16,280,Color.White,Color.Black))
+                Check(recovered!=null && recovered.Height>65,"MathJax restart after worker exit");
+            view.Clear();
             string bare=@"\begin{align*}x&=1\\y&=2\end{align*}";
             Markdown.Render(view,0,bare);
             Check(view.Rtf.Contains(@"\pict") && !view.Text.Contains("begin"),"MathJax standalone align");
