@@ -67,6 +67,8 @@ def _render_once(source, display, color, width):
         if not data or len(result) + len(data) > 4000000:
             raise ValueError("Invalid math response")
         result.extend(data)
+    if result.strip() == b"RESTART":
+        raise OSError("Math worker exhausted")
     svg = json.loads(result)
     if not svg:
         return None

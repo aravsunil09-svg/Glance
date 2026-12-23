@@ -77,7 +77,7 @@ static class MathEngine {
         var send=worker.StandardInput.BaseStream.WriteAsync(data,0,data.Length);
         if(!send.Wait(1500))throw new IOException();
         worker.StandardInput.BaseStream.Flush();
-        if(!line.Wait(2500) || line.Result==null)throw new IOException();
+        if(!line.Wait(2500) || line.Result==null || line.Result=="RESTART")throw new IOException();
         string svg=Json.Deserialize<string>(line.Result);
         if(String.IsNullOrEmpty(svg))return null;
         using(var png=new MemoryStream())

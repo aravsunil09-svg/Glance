@@ -99,7 +99,7 @@ internal static class ChatPlan {
         var json=new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue};
         var writer=new StreamWriter(process.StandardInput.BaseStream,new UTF8Encoding(false)){AutoFlush=true};
         Action<object> send=value=>writer.WriteLine(json.Serialize(value));
-        send(new {id=1,method="initialize",@params=new {clientInfo=new {name="glance",title="Glance",version="1.4.1"}}});
+        send(new {id=1,method="initialize",@params=new {clientInfo=new {name="glance",title="Glance",version="1.4.2"}}});
         var answer=new StringBuilder();
         string line;
         while((line=await process.StandardOutput.ReadLineAsync())!=null){

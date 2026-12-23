@@ -13,15 +13,25 @@ const packages = AllPackages.filter(p => ![
     "html", "action", "noerrors", "noundefined", "tagformat", "configmacros"
 ].includes(p)).concat("physics");
 
+// Creating a TeX configuration for every expression retains enough state to
+// exhaust QuickJS in long sessions. Share one document, resetting local state.
+const input = new TeX({packages, maxBuffer: 8192, maxMacros: 1000,
+    formatError: (_, err) => { throw err; }});
+const output = new SVG({fontCache: "none"});
+const doc = mathjax.document("", {InputJax: input, OutputJax: output});
+// MathJax 3.2.2 reset() clears tags but leaves user-defined symbols behind.
+const definitions = ["new-Command", "new-Environment", "new-Delimiter",
+    "ams-declare-ops", "mathtools-paired-delims"].map(
+    name => input.parseOptions.handlers.retrieve(name).map);
+definitions.push(input.parseOptions.packageData.get("color").model.userColors);
+
 function render([source, display, em, width, ink]) {
     if (source.length > 4096 || !/^#[a-f0-9]{6}$/i.test(ink) || width < 32 ||
         /\\(?:href|url|includegraphics|require|input|include|style|class|cssId|unicode)\b/.test(source))
         return null;
-    // Isolate macro definitions and equation counters between replies.
-    const input = new TeX({packages, maxBuffer: 8192, maxMacros: 1000,
-        formatError: (_, err) => { throw err; }});
-    const output = new SVG({fontCache: "none"});
-    const doc = mathjax.document("", {InputJax: input, OutputJax: output});
+    doc.clear();
+    input.reset();
+    for (const map of definitions) map.clear();
     const node = doc.convert(source, {display, em, ex: em * .45, containerWidth: width});
     const root = adaptor.firstChild(node);
     const [x,y,w,h] = adaptor.getAttribute(root, "viewBox").split(/\s+/).map(Number);
@@ -42,7 +52,12 @@ function render([source, display, em, width, ink]) {
 function reply(line) {
     // .NET Framework can prepend a UTF-8 BOM on redirected stdin.
     try { return JSON.stringify(render(JSON.parse(line.replace(/^\uFEFF/, "")))); }
-    catch (_) { return "null"; }
+    catch (error) {
+        // A depleted JS runtime can throw null and still accept more requests.
+        // Signal a broken worker separately from an unsupported expression.
+        if (error == null || /out of memory/i.test(String(error))) return "RESTART";
+        return "null";
+    }
 }
 if (typeof std !== "undefined") {
     let line;
