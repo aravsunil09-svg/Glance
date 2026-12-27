@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.4.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.5.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -120,14 +120,16 @@ class Glance : Form {
             if(id==hotkey.Id && actionKeys.Editor!=null && actionKeys.Editor.Recording!=null){
                 actionKeys.Editor.Recording(hotkey.Current);return;
             }
-            if(!busy && (slot>=0 || id==hotkey.Id))BeginInvoke((Action)(()=>Snip(slot)));
-            else if(slot>=0 && active is ReviewCard){
-                var review=(ReviewCard)active;
-                if(review.Visible && review.Enabled && review.StartAction!=null)review.StartAction(slot);
-            }
+            if(slot>=0 || (id!=0 && id==hotkey.Id))RequestCapture(slot);
             return;
         }
         base.WndProc(ref m);
+    }
+    internal void RequestCapture(int slot){
+        var review=active as ReviewCard;
+        if(review!=null && review.Visible && review.Enabled){
+            if(review.StartAction!=null)review.StartAction(slot);
+        }else if(!busy)BeginInvoke((Action)(()=>Snip(slot)));
     }
     internal void TrayClick(MouseButtons button,Action<Card> inspect=null){
         if(button==MouseButtons.Left)Configure(inspect);
@@ -403,7 +405,7 @@ class Glance : Form {
         }
     }
     void Snip(){Snip(-1);}
-    async void Snip(int slot) {
+    internal virtual async void Snip(int slot) {
         if(busy) {if(active!=null)active.Activate();return;}
         busy=true;
         try {
@@ -535,7 +537,7 @@ class Glance : Form {
                     }
                 } finally {
                     pending=false;
-                    if(!c.IsDisposed){
+                    if(!c.IsDisposed && !cancel.IsCancellationRequested){
                         send.Enabled=retake.Enabled=prompt.Enabled=true;settings.Enabled=!answer.Visible;
                         foreach(var shortcut in shortcuts)shortcut.Enabled=!answer.Visible;
                         prompt.Focus();
@@ -548,10 +550,15 @@ class Glance : Form {
                 shortcuts[i].Accent=i;
                 shortcuts[i].Click+=(s,e)=>submit(actions[index][1],actions[index][0]);
             }
-            int nextSlot=-1;
+            // A null slot means normal dismissal. -1 requests the capture chooser.
+            int? nextSlot=null;
             c.StartAction=next=>{
-                if(pending || prompt.TextLength!=0)return;
+                // During generation the disabled field still holds the submitted question.
+                if(nextSlot.HasValue || (!pending && prompt.TextLength!=0))return;
                 nextSlot=next;
+                dismissal.Cancel();
+                panel.Discard();
+                cancel.Cancel();
                 c.DialogResult=DialogResult.Cancel;
             };
             var bindings=Bindings.Load();
@@ -603,7 +610,8 @@ class Glance : Form {
             send.Click+=(s,e)=>submit(prompt.Text.Trim(),"Custom");
             if(inspect!=null)inspect(c);
             bool retry=c.ShowDialog()==DialogResult.Retry;
-            if(nextSlot>=0)BeginInvoke((Action)(()=>Snip(nextSlot)));
+            // Let the modal review unwind and release its crop before opening the selector.
+            if(nextSlot.HasValue)BeginInvoke((Action)(()=>Snip(nextSlot.Value)));
             return retry;
             }
         }

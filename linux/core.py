@@ -208,11 +208,11 @@ def backoff(attempt, retry_after):
     return delay
 
 
-def open_generation(req, gemini, retry):
+def open_generation(req, gemini, retry, stop):
     # Never replay a generation on a timeout or after accepting its stream.
     opener = request.build_opener(NoRedirect())
     for attempt in range(3):
-        if gemini and closing.is_set():
+        if stop.is_set():
             raise OSError("Cancelled")
         try:
             return opener.open(req, timeout=300 if gemini else 120)
@@ -225,11 +225,12 @@ def open_generation(req, gemini, retry):
             exc.close()
             if retry:
                 retry(attempt + 1)
-            if closing.wait(delay):
+            if stop.wait(delay):
                 raise OSError("Cancelled")
 
 
-def ask(connection, key, prompt, png, history=(), update=None, retry=None):
+def ask(connection, key, prompt, png, history=(), update=None, retry=None, cancel=None):
+    stop = cancel or closing
     name, url, model = connection
     validate(*connection)
     if name == PLAN:
@@ -238,7 +239,7 @@ def ask(connection, key, prompt, png, history=(), update=None, retry=None):
         if history:
             prompt = ("Earlier question/answer pairs for this crop (context only): " +
                       json.dumps(history) + "\nCurrent question: " + prompt)
-        return plan_request(prompt, png, update)
+        return plan_request(prompt, png, update, stop)
     if name in HOSTED and not key:
         raise ValueError("Enter the API key in Connection.")
     content = [{"type": "text", "text": prompt}]
@@ -256,10 +257,16 @@ def ask(connection, key, prompt, png, history=(), update=None, retry=None):
     if key:
         req.add_unredirected_header("Authorization", "Bearer " + key)
     try:
-        with open_generation(req, name == "Google Gemini", retry) as response:
+        with open_generation(req, name == "Google Gemini", retry, stop) as response:
+            if cancel is not None:
+                cancel.attach(response)
+            if stop.is_set():
+                raise OSError("Cancelled")
             if response.headers.get_content_type() == "text/event-stream":
                 chunks = []
                 for line in response:
+                    if stop.is_set():
+                        raise OSError("Cancelled")
                     if not line.startswith(b"data:"):
                         continue
                     data = line[5:].strip()
@@ -295,7 +302,27 @@ def ask(connection, key, prompt, png, history=(), update=None, retry=None):
 closing = threading.Event()
 
 
-def plan_request(prompt=None, png=None, update=None):
+class Generation(threading.Event):
+    """Interrupt a blocking HTTP stream, Codex subprocess or retry wait."""
+    stream = None
+
+    def attach(self, response):
+        # HTTPResponse.close() can block behind a reader. Wake it via shutdown.
+        raw = getattr(getattr(response, "fp", None), "raw", None)
+        self.stream = getattr(raw, "_sock", None)
+        if self.is_set():
+            self.cancel()
+
+    def cancel(self):
+        self.set()
+        if self.stream is not None:
+            try:
+                self.stream.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def plan_request(prompt=None, png=None, update=None, stop=closing):
     home = CONFIG.parent / "codex"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     env = os.environ.copy()
@@ -310,7 +337,7 @@ def plan_request(prompt=None, png=None, update=None):
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
                     deadline = time.monotonic() + 180
                     while True:
-                        if closing.is_set() or time.monotonic() > deadline:
+                        if stop.is_set() or time.monotonic() > deadline:
                             process.kill()
                             process.communicate()
                             raise ValueError("Codex cancelled or timed out.")
@@ -341,7 +368,7 @@ def plan_request(prompt=None, png=None, update=None):
             def watch():
                 deadline = time.monotonic() + 180
                 while not done.wait(0.2):
-                    if closing.is_set() or time.monotonic() > deadline:
+                    if stop.is_set() or time.monotonic() > deadline:
                         process.kill()
                         return
 
@@ -360,7 +387,7 @@ def stream_plan(process, prompt, png, update):
         process.stdin.flush()
 
     send(id=1, method="initialize", params={"clientInfo": {
-        "name": "glance", "title": "Glance", "version": "1.4.4"}})
+        "name": "glance", "title": "Glance", "version": "1.4.5"}})
     chunks = []
     for line in process.stdout:
         event = json.loads(line)

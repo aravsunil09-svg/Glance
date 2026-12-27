@@ -29,6 +29,27 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Pango
 
 
+# A desktop shortcut starts a separate process. Forward just the slot number
+# to the active reply so that its existing session and unsaved key can be reused.
+REPLY_BUS = "io.github.glance.ActiveReply"
+REPLY_PATH = "/io/github/glance/ActiveReply"
+REPLY_METHOD = Gio.DBusNodeInfo.new_for_xml(
+    f'<node><interface name="{REPLY_BUS}"><method name="Capture">'
+    '<arg type="i" direction="in"/><arg type="b" direction="out"/>'
+    '</method></interface></node>')
+
+
+def forward_capture(slot):
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync(REPLY_BUS, REPLY_PATH, REPLY_BUS, "Capture",
+                              GLib.Variant("(i)", (slot,)), GLib.VariantType.new("(b)"),
+                              Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
+        return reply.unpack()[0]
+    except GLib.Error:
+        return False
+
+
 def binding(event):
     key = Gdk.keyval_to_lower(event.keyval)
     mods = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.MOD1_MASK)
@@ -219,6 +240,9 @@ class Glance:
         else:
             self.window.get_style_context().add_class("solid")
         self.window.set_position(Gtk.WindowPosition.CENTER)
+        self.generation = None
+        self.reply_bus = None
+        self.window.connect("destroy", lambda *_: self.stop_generation())
         self.window.connect("destroy", lambda *_: core.closing.set())
         self.window.connect("destroy", lambda *_: Gtk.main_quit())
         self.window.connect("key-press-event", self.keyboard)
@@ -792,6 +816,40 @@ class Glance:
         button(footer, "Save" if done == self.window.destroy else "Save and continue", save, True)
         self.window.show_all()
 
+    def listen_for_capture(self):
+        def receive(bus, sender, path, interface, method, params, invocation):
+            slot, = params.unpack()
+            accepted = self.interrupt(slot)
+            invocation.return_value(GLib.Variant("(b)", (accepted,)))
+
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            registration = bus.register_object(REPLY_PATH, REPLY_METHOD.interfaces[0], receive, None, None)
+            owner = Gio.bus_own_name_on_connection(bus, REPLY_BUS, Gio.BusNameOwnerFlags.NONE, None, None)
+            self.reply_bus = bus, registration, owner
+        except GLib.Error:
+            pass  # Local shortcuts still work without a desktop session bus.
+
+    def stop_generation(self):
+        if self.generation is not None:
+            self.generation.cancel()
+            self.generation = None
+        self.pending = False
+        if self.reply_bus:
+            bus, registration, owner = self.reply_bus
+            self.reply_bus = None
+            Gio.bus_unown_name(owner)
+            bus.unregister_object(registration)
+
+    def interrupt(self, slot):
+        if self.generation is None or not -1 <= slot < 4:
+            return False
+        self.stop_generation()
+        self.dispatch = None
+        self.preset = core.actions()[slot] if slot >= 0 else None
+        self.capture()
+        return True
+
     def capture(self):
         self.window.hide()
         self.image = None
@@ -1293,15 +1351,19 @@ class Glance:
             batches = []
             lock = threading.Lock()
             streamed = False
+            generation = self.generation = core.Generation()
+            self.listen_for_capture()
             live = features.LiveMarkdown(response_start, columns())
 
             def delta(chunk):
+                if generation.is_set():
+                    return
                 with lock:
                     batches.append(chunk)
 
             def flush():
                 nonlocal streamed
-                if core.closing.is_set():
+                if generation.is_set() or core.closing.is_set():
                     return False
                 with lock:
                     batch = "".join(batches)
@@ -1316,12 +1378,12 @@ class Glance:
 
             def finish(answer, failure):
                 nonlocal dock
-                if core.closing.is_set():
+                if generation.is_set() or self.generation is not generation or core.closing.is_set():
                     return
                 GLib.source_remove(ticker)
                 if not failure:
                     flush()
-                self.pending = False
+                self.stop_generation()
                 for widget in (actions, choices, compose):
                     widget.set_sensitive(True)
                 if failure:
@@ -1362,13 +1424,12 @@ class Glance:
                 try:
                     def on_retry(attempt):
                         def display():
-                            if not core.closing.is_set() and self.pending and not streamed:
+                            if not generation.is_set() and self.pending and not streamed:
                                 status.set_text(f"Retry {attempt}/2")
                             return False
                         GLib.idle_add(display)
                     args = (self.connection, self.key, question, png, tuple(history), delta)
-                    answer = (core.ask(*args, retry=on_retry) if self.connection[0] == "Google Gemini"
-                              else core.ask(*args))
+                    answer = core.ask(*args, retry=on_retry, cancel=generation)
                     GLib.idle_add(finish, answer, None)
                 except ValueError as exc:
                     GLib.idle_add(finish, None, str(exc))
@@ -1378,9 +1439,11 @@ class Glance:
 
         keys = bindings()
         def dispatch(key):
-            if self.pending or key not in keys:
+            if key not in keys:
                 return False
             index = keys.index(key)
+            if self.pending:
+                return index < 4 and self.interrupt(index)
             if index < 4 and not choices.get_visible():
                 return False
             target = (choices.get_children() + [retake, copy_button])[index]
@@ -1445,7 +1508,10 @@ if __name__ == "__main__":
     for option in ("--settings", "--history", "--startup"):
         mode.add_argument(option, action="store_true")
     args = parser.parse_args()
-    app = tray() if args.startup else Glance(None if args.action is None else args.action - 1)
+    slot = -1 if args.action is None else args.action - 1
+    if not (args.startup or args.history or args.settings) and forward_capture(slot):
+        sys.exit(0)
+    app = tray() if args.startup else Glance(None if slot < 0 else slot)
     updates.daily()
     GLib.timeout_add_seconds(3600, updates.daily)
     Gtk.main()

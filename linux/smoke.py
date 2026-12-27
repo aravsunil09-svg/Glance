@@ -208,6 +208,50 @@ with tempfile.TemporaryDirectory() as directory:
                 Gtk.main_iteration_do(False)
             assert ask.call_args.args[4] == ((question, "OK"),)
             assert "Done" in [b.get_label() for b in buttons(app.window)]
+    # Interrupt from a local mouse binding and a separately launched desktop command.
+    from glance import forward_capture
+    for slot in (1, -1, 2):
+        app.review(image)
+        stopped = threading.Event()
+        def blocked(connection, key, question, png, history, update, cancel, **kwargs):
+            update("partial")
+            if cancel.wait(5):
+                update("late")
+                stopped.set()
+            return "discard me"
+
+        with patch("core.ask", side_effect=blocked), patch.object(app, "capture") as capture:
+            click("Explain")
+            assert app.pending and app.generation
+            generation = app.generation
+            if slot == 1:
+                assert app.mouse_press(None, mouse(9, Gdk.ModifierType.CONTROL_MASK))
+            else:
+                result = []
+                def forward():
+                    for _ in range(30):
+                        if forward_capture(slot):
+                            result.append(True)
+                            return
+                        time.sleep(.02)
+                sender = threading.Thread(target=forward, daemon=True)
+                sender.start()
+                deadline = time.monotonic()+4
+                while sender.is_alive() and time.monotonic() < deadline:
+                    Gtk.main_iteration_do(False)
+                    time.sleep(.002)
+                assert result == [True], "desktop shortcut did not reach the active reply"
+            assert stopped.wait(2) and generation.is_set() and not app.pending
+            assert app.preset == (None if slot == -1 else core.actions()[slot])
+            capture.assert_called_once_with()
+            assert not app.interrupt(3)
+            deadline = time.monotonic()+.1
+            while time.monotonic()<deadline:
+                Gtk.main_iteration_do(False)
+                time.sleep(.002)
+            assert "Copy" not in [b.get_label() for b in buttons(app.window) if b.get_visible()]
+    app.preset = None
+    print("GTK mouse and desktop shortcuts interrupt generation and discard late replies")
     app.review(image)
     ready = threading.Event()
     changes = []
@@ -215,7 +259,7 @@ with tempfile.TemporaryDirectory() as directory:
                 if isinstance(w, Gtk.ScrolledWindow))
     buf = view.get_buffer()
     buf.connect("changed", lambda current: changes.append(current.get_char_count()))
-    def stream(connection, key, question, png, history, update):
+    def stream(connection, key, question, png, history, update, **kwargs):
         assert ready.wait(6)
         for i in range(600):
             update("stream ")
@@ -250,7 +294,7 @@ with tempfile.TemporaryDirectory() as directory:
     release = threading.Event()
 
     table = "| Name | Value |\n| --- | ---: |\n| Sample | $x$ |\n\n"
-    def stream_math(connection, key, question, png, history, update):
+    def stream_math(connection, key, question, png, history, update, **kwargs):
         update(table + r"**First** \(\frac{1}{2}\) then ")
         assert release.wait(8)
         update("more")

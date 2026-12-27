@@ -9,6 +9,49 @@ using System.Net.Sockets;
 using System.Text;
 using System.Windows.Forms;
 class Tests {
+    sealed class CaptureProbe : Glance {
+        public int Calls,Slot;
+        public CaptureProbe(Provider p):base(p){}
+        internal override void Snip(int slot){Calls++;Slot=slot;}
+    }
+    static void CheckInterruption(Provider provider,Bitmap crop,int slot){
+        string tally=Path.GetTempFileName();
+        Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",tally);
+        try{
+            using(var app=new CaptureProbe(provider))
+            using(var timer=new System.Windows.Forms.Timer{Interval=30}){
+                var handle=app.Handle;
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                bool interrupted=false;
+                app.Review(crop,card=>{
+                    card.TopMost=false;card.Opacity=0;
+                    card.Shown+=(s,e)=>{
+                        foreach(Control parent in card.Controls)if(parent is Panel)
+                            foreach(Control child in parent.Controls)if(child is TextBox)child.Text="test question";
+                        FindButton(card,"Send").PerformClick();
+                        timer.Start();
+                    };
+                    timer.Tick+=(s,e)=>{
+                        if(clock.ElapsedMilliseconds>7000){timer.Stop();card.Close();return;}
+                        foreach(Control item in card.Controls)if(item is RichTextBox &&
+                            (slot<0?File.ReadAllText(tally)=="x":item.Text.EndsWith(" then "))){
+                            timer.Stop();
+                            interrupted=true;
+                            app.RequestCapture(slot);
+                            app.RequestCapture(3);
+                            return;
+                        }
+                    };
+                });
+                Application.DoEvents();
+                Check(interrupted && app.Calls==1 && app.Slot==slot,
+                    "interrupt pending answer once for "+(slot<0?"capture chooser":"new preset"));
+            }
+        }finally{
+            Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",null);
+            File.Delete(tally);
+        }
+    }
     sealed class HotkeyProbe : Form {
         internal int Count, Last;
         protected override void WndProc(ref Message m){
@@ -831,6 +874,8 @@ I&=\pi\int_0^{\pi/2}
                 };
             });
             Check(settings,"tray left-click opens Settings");
+            CheckInterruption(plan,crop,-1);
+            CheckInterruption(plan,crop,2);
             foreach(string name in new[]{"Explain","Read text","Translate","Debug","Send"}){
                 string tally=Path.GetTempFileName();
                 Environment.SetEnvironmentVariable("GLANCE_TEST_COUNT",tally);
