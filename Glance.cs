@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.4.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.4.0")]
 class Glance : Form {
     readonly ActionKeys actionKeys=new ActionKeys();
     CaptureKey hotkey=new CaptureKey();
@@ -22,9 +22,9 @@ class Glance : Form {
         using(var c=new Card("Capture shortcut",286)){
             active=c;
             Keys pending=hotkey.Id==0?CaptureKey.Load():hotkey.Current;
-            c.LabelAt("Click the shortcut, then press your new keys.",24,88);
+            c.LabelAt("Click the shortcut, then press keys or MB4 / MB5.",24,88);
             var record=c.ActionButton(CaptureKey.Display(pending),24,119,432,false);
-            var note=c.LabelAt("Use modifiers with a letter, digit or Space, or F1–F11.",24,169,false,432,48);
+            var note=c.LabelAt("Mouse buttons also work with Ctrl, Alt or Shift.",24,169,false,432,48);
             var reset=c.ActionButton("Reset default",24,222,150,false);
             var save=c.ActionButton("Save",330,222,126,true);
             Action stop=()=>{c.Recording=null;record.Text=CaptureKey.Display(pending);save.Enabled=true;};
@@ -103,7 +103,7 @@ class Glance : Form {
         var expiry=new System.Windows.Forms.Timer{Interval=3600000};
         Action prune=()=>{try{Archive.Prune();}catch(IOException){}catch(UnauthorizedAccessException){}};
         prune();expiry.Tick+=(s,e)=>prune();expiry.Start();
-        Application.ApplicationExit+=(s,e)=>{expiry.Dispose();hotkey.Stop(Handle);actionKeys.Stop(Handle);tray.Dispose();};
+        Application.ApplicationExit+=(s,e)=>{expiry.Dispose();hotkey.Stop(Handle);actionKeys.Stop(Handle);SideButtons.Shutdown();tray.Dispose();};
         bool registered=hotkey.Bind(Handle,CaptureKey.Load(),false)==null;UpdateShortcut();
         try {provider=Provider.Load();} catch {MessageBox.Show("Could not read the saved connection. Please reconnect.");}
         if(!registered) MessageBox.Show("Shortcut in use. Click the tray icon to change the shortcut.");
@@ -555,6 +555,8 @@ class Glance : Form {
                 c.DialogResult=DialogResult.Cancel;
             };
             var bindings=Bindings.Load();
+            Action localButtons=()=>SideButtons.Watch(c.Handle,new[]{bindings[4],bindings[5]});
+            c.Shown+=(s,e)=>localButtons();
             c.Recording=key=>{
                 int i=Array.IndexOf(bindings,key);
                 if(i<4 || pending)return false;
@@ -563,7 +565,7 @@ class Glance : Form {
                 else return false;
                 return true;
             };
-            settings.Click+=(s,e)=>{EditConnection();bindings=Bindings.Load();if(c.IsDisposed || !c.Visible)return;showPrivacy();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++){
+            settings.Click+=(s,e)=>{EditConnection();bindings=Bindings.Load();if(c.IsDisposed || !c.Visible)return;localButtons();showPrivacy();c.RefreshTheme();refresh();actions=LoadActions();for(int i=0;i<4;i++){
                     shortcuts[i].Text=actions[i][0];
                     shortcuts[i].Symbol=ActionIcon.Index(actions[i][2],i);shortcuts[i].Invalidate();
                 }};

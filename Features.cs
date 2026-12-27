@@ -4,7 +4,145 @@ using System.Drawing;
 using System.Windows.Forms;
 using System.Text.RegularExpressions;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
+
+// RegisterHotKey handles keyboard input only. Keep the mouse callback on its
+// own message loop so capture, rendering and network waits cannot stall input.
+static class SideButtons {
+    internal const int LocalMessage=0x8000+42;
+    const int Down=0x020B,Up=0x020C,CheckIdle=0x8000+43;
+    delegate IntPtr MouseProc(int code,IntPtr message,IntPtr data);
+    static readonly MouseProc callback=Hook;
+    static readonly object gate=new object();
+    static readonly Dictionary<Keys,Tuple<IntPtr,int>> global=new Dictionary<Keys,Tuple<IntPtr,int>>();
+    // null means a focused shortcut recorder. Otherwise only Retake and Copy.
+    static readonly Dictionary<IntPtr,Keys[]> local=new Dictionary<IntPtr,Keys[]>();
+    static readonly HashSet<Keys> held=new HashSet<Keys>();
+    static System.Threading.Thread thread;
+    static uint threadId;
+    [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id,MouseProc proc,IntPtr module,uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook,int code,IntPtr msg,IntPtr data);
+    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(Keys key);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint tid,int msg,IntPtr w,IntPtr l);
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeMessage { public IntPtr hwnd; public uint msg; public IntPtr w,l; public uint time; public int x,y; public uint reserved; }
+    [DllImport("user32.dll")] static extern int GetMessage(out NativeMessage msg,IntPtr hwnd,uint min,uint max);
+
+    internal static bool IsMouse(Keys key){
+        var code=key&Keys.KeyCode;
+        return code==Keys.XButton1 || code==Keys.XButton2;
+    }
+    static bool Ensure(){
+        if(thread!=null && thread.IsAlive)return true;
+        using(var ready=new System.Threading.ManualResetEvent(false)){
+            bool ok=false;
+            thread=new System.Threading.Thread(()=>{
+                threadId=GetCurrentThreadId();
+                IntPtr hook=SetWindowsHookEx(14,callback,GetModuleHandle(null),0);
+                ok=hook!=IntPtr.Zero;
+                ready.Set();
+                if(!ok)return;
+                try{
+                    NativeMessage msg;
+                    while(GetMessage(out msg,IntPtr.Zero,0,0)>0){
+                        if(msg.msg!=CheckIdle)continue;
+                        lock(gate){
+                            if(global.Count!=0 || local.Count!=0 || held.Count!=0)continue;
+                            UnhookWindowsHookEx(hook);
+                            hook=IntPtr.Zero;
+                            thread=null;
+                            break;
+                        }
+                    }
+                }finally{if(hook!=IntPtr.Zero)UnhookWindowsHookEx(hook);}
+            }){IsBackground=true,Name="Glance mouse shortcuts"};
+            thread.Start();
+            ready.WaitOne();
+            if(!ok)thread=null;
+            return ok;
+        }
+    }
+    static void ReleaseIfIdle(){
+        if(thread!=null && global.Count==0 && local.Count==0 && held.Count==0)
+            PostThreadMessage(threadId,CheckIdle,IntPtr.Zero,IntPtr.Zero);
+    }
+    internal static void Shutdown(){
+        if(thread!=null && thread.IsAlive)PostThreadMessage(threadId,0x12,IntPtr.Zero,IntPtr.Zero);
+    }
+    internal static bool Register(IntPtr hwnd,int id,Keys key){
+        lock(gate){
+            if(global.ContainsKey(key) || !Ensure())return false;
+            global.Add(key,Tuple.Create(hwnd,id));
+            return true;
+        }
+    }
+    internal static bool Remove(IntPtr hwnd,int id){
+        lock(gate){
+            foreach(var pair in global){
+                if(pair.Value.Item1!=hwnd || pair.Value.Item2!=id)continue;
+                global.Remove(pair.Key);
+                ReleaseIfIdle();
+                return true;
+            }
+            return false;
+        }
+    }
+    internal static bool Watch(IntPtr hwnd,Keys[] keys){
+        if(keys!=null && !keys.Any(IsMouse)){Forget(hwnd);return true;}
+        lock(gate){
+            if(!Ensure())return false;
+            local[hwnd]=keys;
+        }
+        return true;
+    }
+    internal static void Forget(IntPtr hwnd){lock(gate)if(local.Remove(hwnd))ReleaseIfIdle();}
+
+    internal static bool Route(Keys key,bool down,IntPtr foreground){
+        var button=key&Keys.KeyCode;
+        if(!IsMouse(button))return false;
+        lock(gate){
+            if(!down){
+                if(!held.Remove(button))return false;
+                ReleaseIfIdle();
+                return true;
+            }
+            if(held.Contains(button))return true;
+            Keys[] keys;
+            Tuple<IntPtr,int> target;
+            if(local.TryGetValue(foreground,out keys) && (keys==null || Array.IndexOf(keys,key)>=0)){
+                if(!PostMessage(foreground,LocalMessage,(IntPtr)(int)key,IntPtr.Zero))return false;
+            }else if(global.TryGetValue(key,out target)){
+                if(!PostMessage(target.Item1,0x312,(IntPtr)target.Item2,IntPtr.Zero))return false;
+            }else return false;
+            held.Add(button);
+            return true;
+        }
+    }
+    static IntPtr Hook(int code,IntPtr message,IntPtr data){
+        if(code>=0 && (message==(IntPtr)Down || message==(IntPtr)Up)){
+            int x=Marshal.ReadInt32(data,8)>>16;
+            if(x==1 || x==2){
+                Keys key=x==1?Keys.XButton1:Keys.XButton2;
+                bool down=message==(IntPtr)Down;
+                if(down){
+                    if(GetAsyncKeyState(Keys.LWin)<0 || GetAsyncKeyState(Keys.RWin)<0)
+                        return CallNextHookEx(IntPtr.Zero,code,message,data);
+                    if(GetAsyncKeyState(Keys.ControlKey)<0)key|=Keys.Control;
+                    if(GetAsyncKeyState(Keys.Menu)<0)key|=Keys.Alt;
+                    if(GetAsyncKeyState(Keys.ShiftKey)<0)key|=Keys.Shift;
+                }
+                if(Route(key,down,GetForegroundWindow()))return (IntPtr)1;
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero,code,message,data);
+    }
+}
 
 // Reuse registrations on a swap. Reserve every new key before releasing any old one.
 sealed class ActionKeys {
@@ -30,7 +168,7 @@ sealed class ActionKeys {
                 if(key==Keys.None || ids.ContainsKey(key) || added.ContainsKey(key))continue;
                 if(next>=0xBFFF)next=100;
                 while(ids.ContainsValue(next))next++;
-                if(!CaptureKey.RegisterHotKey(hwnd,next,CaptureKey.Mods(key),(uint)(key&Keys.KeyCode)))
+                if(!CaptureKey.Register(hwnd,next,key))
                     return CaptureKey.Display(key)+" is in use. Choose another shortcut.";
                 added.Add(key,next++);
             }
@@ -96,11 +234,14 @@ static class Bindings {
                 c.LabelAt(labels[i],24,157+i*50,false,164);
                 buttons[i]=c.ActionButton("",194,149+i*50,262,false);
                 buttons[i].Click+=(s,e)=>{
-                    refresh();save.Enabled=false;buttons[j].Text="Press keys…";
+                    refresh();save.Enabled=false;buttons[j].Text="Press shortcut…";
+                    note.Text="Press MB4, MB5 or a keyboard shortcut.";
                     c.Recording=k=>{
+                        var code=k&Keys.KeyCode;
+                        if(code==Keys.ControlKey || code==Keys.Menu || code==Keys.ShiftKey)return true;
                         if(k==Keys.Escape){refresh();return true;}
                         if(k==Keys.Back && j<4){keys[j]=Keys.None;refresh();return true;}
-                        if(!CaptureKey.Valid(k)){note.Text="Use a modifier with a letter or digit, or F1–F11.";return true;}
+                        if(!CaptureKey.Valid(k)){note.Text="Use MB4, MB5, a modified key or F1–F11.";return true;}
                         keys[j]=k;refresh();return true;
                     };
                 };

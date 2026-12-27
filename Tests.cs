@@ -9,6 +9,64 @@ using System.Net.Sockets;
 using System.Text;
 using System.Windows.Forms;
 class Tests {
+    sealed class HotkeyProbe : Form {
+        internal int Count, Last;
+        protected override void WndProc(ref Message m){
+            if(m.Msg==0x312){Count++;Last=m.WParam.ToInt32();return;}
+            base.WndProc(ref m);
+        }
+    }
+    static void CheckMouseBindings(){
+        var capture=new CaptureKey();
+        var actions=new ActionKeys();
+        var keys=Bindings.Defaults();
+        var mb4=Keys.XButton1;
+        var mb5=Keys.Control|Keys.XButton2;
+        Check(CaptureKey.Valid(mb4) && CaptureKey.Valid(mb5) && CaptureKey.Valid(Keys.XButton2)
+            && !CaptureKey.Valid(Keys.LButton) && !CaptureKey.Valid(Keys.Control|Keys.RButton)
+            && CaptureKey.Display(mb4)=="MB4" && CaptureKey.Display(mb5)=="Ctrl + MB5","mouse shortcut labels and validation");
+        using(var probe=new HotkeyProbe())
+        using(var editor=new Card("Record",286)){
+            var hwnd=probe.Handle;
+            try{
+                Check(capture.Bind(hwnd,mb4,true)==null && CaptureKey.Load()==mb4,"mouse capture persistence");
+                keys[2]=mb5;
+                Check(actions.Apply(hwnd,keys,true)==null && Bindings.Load()[2]==mb5,"mouse quick action persistence");
+                Check(!Bindings.Valid(keys,mb5) && capture.Bind(hwnd,mb5,false)!=null && capture.Current==mb4,
+                    "mouse duplicate rejected without losing capture");
+                Check(!SideButtons.Route(Keys.XButton2,true,IntPtr.Zero) &&
+                      !SideButtons.Route(Keys.Alt|mb4,true,IntPtr.Zero),"unmatched mouse buttons pass through");
+                Check(SideButtons.Route(mb4,true,IntPtr.Zero) && SideButtons.Route(mb4,true,IntPtr.Zero)
+                    && SideButtons.Route(mb4,false,IntPtr.Zero),"mouse press and release paired");
+                Application.DoEvents();
+                Check(probe.Count==1 && probe.Last==capture.Id,"mouse capture fires once per press");
+                SideButtons.Route(mb5,true,IntPtr.Zero);
+                Check(SideButtons.Route(Keys.XButton2,false,IntPtr.Zero),"mouse release after modifier up");
+                Application.DoEvents();
+                Check(probe.Count==2 && actions.Slot(probe.Last)==2,"mouse quick action dispatch");
+                editor.Opacity=0;editor.Show();
+                Keys seen=Keys.None;
+                editor.Recording=k=>{seen=k;return true;};
+                SideButtons.Route(mb4,true,editor.Handle);
+                SideButtons.Route(mb4,false,editor.Handle);
+                Application.DoEvents();
+                Check(seen==mb4 && probe.Count==2,"mouse recording overrides active binding");
+                editor.Recording=null;
+                SideButtons.Watch(editor.Handle,new[]{Keys.XButton2});
+                Check(!SideButtons.Route(Keys.XButton2,true,IntPtr.Zero)
+                    && SideButtons.Route(Keys.XButton2,true,editor.Handle),"mouse local shortcut restricted to overlay");
+                SideButtons.Route(Keys.XButton2,false,editor.Handle);
+                editor.Close();
+                Check(capture.Bind(hwnd,Keys.Control|Keys.F7,false)==null &&
+                    !SideButtons.Route(mb4,true,IntPtr.Zero),"mouse rebind releases MB4");
+                actions.Stop(hwnd);
+                Check(!SideButtons.Route(mb5,true,IntPtr.Zero),"mouse unregister releases MB5");
+            }finally{
+                actions.Stop(hwnd);capture.Stop(hwnd);
+                File.Delete(Bindings.Storage);
+            }
+        }
+    }
     sealed class FakeGemini : HttpMessageHandler {
         public int Calls;
         public int[] Codes;
@@ -509,6 +567,7 @@ I&=\pi\int_0^{\pi/2}
                 wait(1400);
                 Check(!overlay.Visible,"auto-close dismisses idle overlay");
             }
+            CheckMouseBindings();
             var chosen=new CaptureKey();
             var blocker=new CaptureKey();
             using(var other=new Form()){

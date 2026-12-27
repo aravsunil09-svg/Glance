@@ -57,7 +57,7 @@ assert style == "display" and raw == cases
 piecewise = equations.render(raw, True, "#FAFAFA", 280)
 assert 100 < piecewise.get_width() <= 280 and piecewise.get_height() > 75
 print("GTK piecewise floor function and equation rendering passed")
-from glance import bindings, Glance, Gtk, GLib, GdkPixbuf, CSS, opaque_image, draw_selection
+from glance import bindings, mouse_binding, Gdk, Glance, Gtk, GLib, GdkPixbuf, CSS, opaque_image, draw_selection
 
 style = Gtk.CssProvider()
 style.load_from_data(CSS)
@@ -151,6 +151,18 @@ with tempfile.TemporaryDirectory() as directory:
     app.edit_actions(customize)
     assert core.actions()[3] == ["Tasks", "List tasks.\nKeep dates.", "Checklist"]
     print("GTK action icon editor and persistence passed")
+    import json
+    from types import SimpleNamespace
+    def mouse(number, state=0):
+        return SimpleNamespace(type=Gdk.EventType.BUTTON_PRESS, button=number, state=state)
+    assert mouse_binding(mouse(8)) == "MB4"
+    assert mouse_binding(mouse(9, Gdk.ModifierType.CONTROL_MASK)) == "Ctrl + MB5"
+    assert all(mouse_binding(mouse(i)) is None for i in range(1, 8))
+    saved_keys = bindings(True)
+    saved_keys[:2] = ["MB4", "Ctrl + MB5"]
+    core.CONFIG.with_name("bindings.json").write_text(json.dumps(saved_keys))
+    assert bindings() == saved_keys
+    print("GTK mouse shortcut validation and persistence passed")
     for name, question, _ in core.actions():
         with patch("core.ask", return_value="OK") as ask:
             i = [a[0] for a in core.actions()].index(name)
@@ -159,7 +171,11 @@ with tempfile.TemporaryDirectory() as directory:
                 assert app.pending
             else:
                 app.review(image)
-                assert app.dispatch(bindings()[i])
+                if i < 2:
+                    assert not app.mouse_press(None, mouse(9))
+                    assert app.mouse_press(None, mouse(8) if i == 0 else mouse(9, Gdk.ModifierType.CONTROL_MASK))
+                else:
+                    assert app.dispatch(bindings()[i])
             click(name)
             deadline = time.monotonic() + 5
             while app.pending and time.monotonic() < deadline:

@@ -251,7 +251,27 @@ class Card : Form {
     readonly float scale;
     int Edge(int n){return (int)Math.Round(n*scale);}
     public int Px(int n){return Math.Max(1,Edge(n));}
-    public Func<Keys,bool> Recording;
+    Func<Keys,bool> recording;
+    public Func<Keys,bool> Recording {
+        get{return recording;}
+        set{
+            recording=value;
+            if(this is ReviewCard)return;
+            if(value!=null)SideButtons.Watch(Handle,null);
+            else if(IsHandleCreated)SideButtons.Forget(Handle);
+        }
+    }
+    protected override void OnHandleDestroyed(EventArgs e){
+        SideButtons.Forget(Handle);
+        base.OnHandleDestroyed(e);
+    }
+    protected override void WndProc(ref Message m){
+        if(m.Msg==SideButtons.LocalMessage){
+            if(recording!=null && Enabled && Visible)recording((Keys)m.WParam.ToInt32());
+            return;
+        }
+        base.WndProc(ref m);
+    }
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
     public static GraphicsPath Round(float x,float y,float w,float h,float radius){
@@ -708,11 +728,14 @@ class CaptureKey {
     public static bool Valid(Keys key){
         var k=key&Keys.KeyCode;
         if((key&~(Keys.Control|Keys.Alt|Keys.Shift|Keys.KeyCode))!=0)return false;
-        if(k>=Keys.F1 && k<=Keys.F11)return true;
+        if(SideButtons.IsMouse(key) || (k>=Keys.F1 && k<=Keys.F11))return true;
         return (key&Keys.Modifiers)!=0 && ((k>=Keys.A && k<=Keys.Z) || (k>=Keys.D0 && k<=Keys.D9)
             || k==Keys.Space || k==Keys.PrintScreen || (k>=Keys.NumPad0 && k<=Keys.NumPad9));
     }
     public static string Display(Keys key){
+        if(SideButtons.IsMouse(key))return ((key&Keys.Control)!=0?"Ctrl + ":"")+
+            ((key&Keys.Alt)!=0?"Alt + ":"")+((key&Keys.Shift)!=0?"Shift + ":"")+
+            ((key&Keys.KeyCode)==Keys.XButton1?"MB4":"MB5");
         return new KeysConverter().ConvertToString(key).Replace("+"," + ");
     }
     public static Keys Load(){
@@ -725,13 +748,20 @@ class CaptureKey {
         return (uint)(0x4000 | ((k&Keys.Control)!=0?2:0) | ((k&Keys.Shift)!=0?4:0) | ((k&Keys.Alt)!=0?1:0));
     }
     [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
-    [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    [DllImport("user32.dll",EntryPoint="UnregisterHotKey")] static extern bool ReleaseKeyboard(IntPtr hwnd,int id);
+    internal static bool Register(IntPtr window,int id,Keys key){
+        return SideButtons.IsMouse(key)?SideButtons.Register(window,id,key):
+            RegisterHotKey(window,id,Mods(key),(uint)(key&Keys.KeyCode));
+    }
+    internal static void UnregisterHotKey(IntPtr window,int id){
+        if(!SideButtons.Remove(window,id))ReleaseKeyboard(window,id);
+    }
     public void Stop(IntPtr window){if(Id!=0)UnregisterHotKey(window,Id);Id=0;}
     public string Bind(IntPtr window,Keys key,bool save){
-        if(!Valid(key))return "Use Ctrl, Shift or Alt with a letter, digit or Space, or use F1–F11.";
+        if(!Valid(key))return "Use MB4, MB5, a modified key or F1–F11.";
         if(key==Current && Id!=0)return null;
         int next=Id==1?2:1;
-        if(!RegisterHotKey(window,next,Mods(key),(uint)(key&Keys.KeyCode)))
+        if(!Register(window,next,key))
             return "Already in use. Try another shortcut.";
         if(save){
             try{Directory.CreateDirectory(Path.GetDirectoryName(FileName));File.WriteAllText(FileName,((int)key).ToString());}

@@ -2,6 +2,7 @@
 """Glance Linux desktop client. Start from a desktop shortcut."""
 import json
 import base64
+import re
 import datetime
 import archive
 import os
@@ -36,12 +37,28 @@ def binding(event):
         return Gtk.accelerator_name(key, mods)
 
 
+# GDK reserves 4–7 for scrolling. Back and Forward are buttons 8 and 9.
+def mouse_binding(event):
+    if event.button not in (8, 9) or event.type != Gdk.EventType.BUTTON_PRESS:
+        return None
+    masks = Gdk.ModifierType
+    if event.state & (masks.SUPER_MASK | masks.MOD4_MASK):
+        return None
+    return "".join(label for mask, label in (
+        (masks.CONTROL_MASK, "Ctrl + "), (masks.MOD1_MASK, "Alt + "),
+        (masks.SHIFT_MASK, "Shift + ")) if event.state & mask) + f"MB{event.button-4}"
+
+
+def mouse_name(key):
+    return re.fullmatch(r"(?:Ctrl \+ )?(?:Alt \+ )?(?:Shift \+ )?MB[45]", key) is not None
+
+
 def bindings(reset=False):
     if not reset:
         try:
             saved = json.loads(core.CONFIG.with_name("bindings.json").read_text())
             if (isinstance(saved, list) and len(saved) == len(set(saved)) == 6
-                    and all(isinstance(k, str) and Gtk.accelerator_parse(k)[0] for k in saved)):
+                    and all(isinstance(k, str) and (mouse_name(k) or Gtk.accelerator_parse(k)[0]) for k in saved)):
                 return saved
         except (OSError, ValueError, TypeError):
             pass
@@ -205,6 +222,8 @@ class Glance:
         self.window.connect("destroy", lambda *_: core.closing.set())
         self.window.connect("destroy", lambda *_: Gtk.main_quit())
         self.window.connect("key-press-event", self.keyboard)
+        self.window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.window.connect("button-press-event", self.mouse_press)
         self.themes = themes.load()
         self.style = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(screen, self.style, 600)
@@ -241,7 +260,7 @@ class Glance:
         panel = dialog.get_content_area()
         panel.set_spacing(10)
         panel.set_border_width(16)
-        label(panel, "Copy a command and bind it in your desktop keyboard settings. Drag to send the crop immediately.")
+        label(panel, "Bind a command in your desktop or mouse settings. For MB4 / MB5 inside Glance, choose In-window shortcuts.")
         command = ("glance" if os.path.abspath(__file__) == "/usr/lib/glance-overlay/glance.py"
                    else "/usr/bin/python3 " + GLib.shell_quote(os.path.abspath(__file__)))
         def copy(value):
@@ -280,7 +299,7 @@ class Glance:
             index = None
             valid = len(set(keys)) == 6
             for b, key in zip(buttons, keys):
-                b.set_label(Gtk.accelerator_get_label(*Gtk.accelerator_parse(key)))
+                b.set_label(key if mouse_name(key) else Gtk.accelerator_get_label(*Gtk.accelerator_parse(key)))
             note.set_text("Choose a shortcut to change." if valid else "Each shortcut must be unique.")
             save.set_sensitive(valid)
 
@@ -288,8 +307,17 @@ class Glance:
             nonlocal index
             refresh()
             index = i
-            buttons[i].set_label("Press keys…")
+            buttons[i].set_label("Press shortcut…")
+            note.set_text("Press keys or click MB4 / MB5 over this window.")
             save.set_sensitive(False)
+
+        def mouse(_, event):
+            value = mouse_binding(event)
+            if index is None or not value:
+                return False
+            keys[index] = value
+            refresh()
+            return True
 
         def press(_, event):
             if index is None:
@@ -315,6 +343,8 @@ class Glance:
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         save = dialog.add_button("Save", Gtk.ResponseType.OK)
         dialog.connect("key-press-event", press)
+        dialog.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        dialog.connect("button-press-event", mouse)
         refresh()
         dialog.show_all()
         while dialog.run() == Gtk.ResponseType.OK:
@@ -325,6 +355,10 @@ class Glance:
             except OSError:
                 note.set_text("Could not save shortcuts.")
         dialog.destroy()
+
+    def mouse_press(self, _, event):
+        key = mouse_binding(event)
+        return bool(key and self.dispatch and self.dispatch(key))
 
     def keyboard(self, _, event):
         if self.dispatch and self.dispatch(binding(event)):
